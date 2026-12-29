@@ -8,6 +8,7 @@ import type { AppState, Store } from '../state/store'
 import { contentKey, drawContent } from './content'
 import { Annotations } from './Label'
 import { MonitorView } from './MonitorView'
+import { topGeometry, topMaterial } from './deskTop'
 import { Room, ROOM } from './room'
 
 const RAD = Math.PI / 180
@@ -40,7 +41,7 @@ export class SceneView {
   private controls: OrbitControls
   private monitors = new Map<number, MonitorView>()
   private desk = new THREE.Group()
-  private deskTop: THREE.Mesh
+  private deskTop = new THREE.Mesh<THREE.BufferGeometry, THREE.Material>()
   private legs: THREE.Mesh[] = []
   private fill = new THREE.HemisphereLight()
   private sun = new THREE.DirectionalLight()
@@ -79,10 +80,8 @@ export class SceneView {
     sun.shadow.radius = 4
     this.scene.add(this.fill, sun)
 
-    const wood = new THREE.MeshStandardMaterial({ color: '#c9a981', roughness: 0.75 })
     const steel = new THREE.MeshStandardMaterial({ color: '#4b4f56', roughness: 0.6 })
     const unitBox = new THREE.BoxGeometry(1, 1, 1)
-    this.deskTop = new THREE.Mesh(unitBox, wood)
     this.deskTop.castShadow = this.deskTop.receiveShadow = true
     this.legs = [0, 1, 2, 3].map(() => new THREE.Mesh(unitBox, steel))
     this.desk.add(this.deskTop, ...this.legs)
@@ -143,6 +142,8 @@ export class SceneView {
     this.monitors.forEach((m) => m.dispose())
     this.textures.forEach((t) => t.dispose())
     this.room?.dispose()
+    this.deskTop.geometry.dispose()
+    this.deskTop.material.dispose()
     this.guides.dispose()
     this.dimensions.dispose()
     this.renderer.dispose()
@@ -254,10 +255,14 @@ export class SceneView {
       this.room.light(this.fill, this.sun)
       this.scene.add(this.room.group)
     }
+    if (layout.desk.top !== before?.layout.desk.top) {
+      this.deskTop.material.dispose()
+      this.deskTop.material = topMaterial(layout.desk.top)
+    }
     if (layout.desk !== before?.layout.desk) {
       const { width, depth } = layout.desk
-      this.deskTop.scale.set(width, DESK_THICKNESS, depth)
-      this.deskTop.position.y = -DESK_THICKNESS / 2
+      this.deskTop.geometry.dispose()
+      this.deskTop.geometry = topGeometry(width, DESK_THICKNESS, depth)
       this.legs.forEach((leg, i) => {
         const h = -FLOOR_Y - DESK_THICKNESS
         leg.scale.set(45, h, 45)

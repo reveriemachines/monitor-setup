@@ -38,6 +38,7 @@ Pick monitors, arrange them on a to-scale 3D desk, and share the result. It is a
 
 ## Rooms and pictures
 
+- **Desk top:** oak, walnut, white, black, marble or concrete, chosen under Desk when no monitor is selected. It is part of the layout, so undo and links include it. Older links open with oak.
 - **Rooms:** the desk stands in one of three backdrops: white walls with a window on the left, light concrete walls, or a wood slat wall. All have wood floors. Each is 5.4 × 4.6 m with a 2.8 m ceiling. A room appears in exported images but isn't part of the layout, so links and undo leave it out. The browser remembers the last one used.
 - **Catalog pictures:** each is drawn in the browser from the monitor's own 3D model, so a new catalog entry gets one automatically. Makers' photos are copyrighted and aren't included.
 

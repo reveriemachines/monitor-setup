@@ -426,3 +426,19 @@ test('slider numbers can be clicked and typed', async ({ page }) => {
   await page.waitForFunction(() => (window as any).__app)
   expect(await page.evaluate(() => (window as any).__app.store.get().layout.desk.width)).toBe(1532)
 })
+
+test('changes the desk top, with undo and links', async ({ page }) => {
+  await open(page)
+  const top = () => page.evaluate(() => (window as any).__app.store.get().layout.desk.top)
+  const walnut = page.getByRole('button', { name: 'Walnut', exact: true })
+  await walnut.click()
+  await walnut.click() // Choosing it again is not a second change.
+  await expect(walnut).toHaveAttribute('aria-pressed', 'true')
+  await page.getByRole('button', { name: 'Undo' }).click()
+  expect(await top()).toBe('oak')
+  await page.getByRole('button', { name: 'Marble', exact: true }).click()
+  await page.waitForFunction(() => location.hash.includes('.marble'))
+  await page.reload()
+  await page.waitForFunction(() => (window as any).__app)
+  expect(await top()).toBe('marble')
+})

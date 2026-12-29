@@ -1,10 +1,11 @@
 import { DEFAULT_CONTENT, isContentId } from './content'
 import { clampDesk, MAX_MONITORS } from './limits'
 import { clampMonitor } from './placement'
+import { isTopId, TOPS } from './tops'
 import type { Catalog, Layout, MonitorState, Orientation } from './types'
 
 /**
- * Format 1: v1_<width>.<depth>_<monitor>_<monitor>…
+ * Format 1: v1_<width>.<depth>[.<top>]_<monitor>_<monitor>…, where a missing top is the default one.
  * Monitor:  id.s|m.x.y.z.angle.tilt.orientation.content, with x, y and z in tenths of a millimeter.
  * Every character is URL-safe, and IDs can't contain "." or "_".
  */
@@ -16,7 +17,8 @@ const tenths = (v: number) => String(Math.round(v * 10))
 export function encodeLayout(layout: Layout): string {
   const monitors = layout.monitors.map((m) =>
     [m.catalogId, m.mode === 'stand' ? 's' : 'm', tenths(m.x), tenths(m.y), tenths(m.z), m.angle, m.tilt, m.orientation, m.content].join('.'))
-  return [`v${VERSION}`, `${layout.desk.width}.${layout.desk.depth}`, ...monitors].join('_')
+  const { width, depth, top } = layout.desk
+  return [`v${VERSION}`, `${width}.${depth}${top === TOPS[0].id ? '' : `.${top}`}`, ...monitors].join('_')
 }
 
 export type DecodeResult =
@@ -32,7 +34,7 @@ export function decodeLayout(catalog: Catalog, hash: string): DecodeResult {
   if (text.length > MAX_INPUT) return failed
   const [version, desk, ...items] = text.split('_')
   if (version !== `v${VERSION}`) return failed
-  const size = /^(\d{1,9})\.(\d{1,9})$/.exec(desk ?? '')
+  const size = /^(\d{1,9})\.(\d{1,9})(?:\.([a-z0-9-]+))?$/.exec(desk ?? '')
   if (!size) return failed
 
   const monitors: MonitorState[] = []
@@ -51,7 +53,7 @@ export function decodeLayout(catalog: Catalog, hash: string): DecodeResult {
     }))
   }
 
-  const layout = { desk: clampDesk({ width: Number(size[1]), depth: Number(size[2]) }), monitors }
+  const layout = { desk: clampDesk({ width: Number(size[1]), depth: Number(size[2]), top: isTopId(size[3]) ? size[3] : TOPS[0].id }), monitors }
   const notes: string[] = []
   if (unknown) notes.push(`${unknown} ${unknown === 1 ? "monitor isn't" : "monitors aren't"} in the catalog and ${unknown === 1 ? 'was' : 'were'} skipped.`)
   if (extra) notes.push(`This link has more than ${MAX_MONITORS} monitors. Only the first ${MAX_MONITORS} were loaded.`)

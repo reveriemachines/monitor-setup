@@ -1,3 +1,5 @@
+import type { TopId } from './tops'
+
 /** Distances are millimeters (stored to 0.1 mm), angles are whole degrees. */
 export type Orientation = 0 | 90 | 180 | 270
 export type Mode = 'stand' | 'mount'
@@ -87,7 +89,7 @@ export interface MonitorState {
   readonly content: string
 }
 
-export interface Desk { readonly width: number; readonly depth: number }
+export interface Desk { readonly width: number; readonly depth: number; readonly top: TopId }
 
 /** The single source of truth for the scene, measurements, warnings and link. */
 export interface Layout {

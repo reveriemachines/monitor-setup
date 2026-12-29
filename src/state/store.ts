@@ -178,7 +178,11 @@ export class Store {
   setTilt(uid: number, tilt: number) { this.apply({ layout: place.setTilt(this.catalog, this.state.layout, uid, tilt) }) }
   setMode(uid: number, mode: Mode) { this.apply(place.setMode(this.catalog, this.state.layout, uid, mode)) }
   rotate(uid: number) { this.apply(place.rotateMonitor(this.catalog, this.state.layout, uid)) }
-  setDesk(desk: Partial<Desk>) { this.apply({ layout: place.setDesk(this.state.layout, desk) }) }
+  setDesk(desk: Partial<Desk>) {
+    const now = this.state.layout, layout = place.setDesk(now, desk)
+    const same = (Object.keys(layout.desk) as (keyof Desk)[]).every((k) => layout.desk[k] === now.desk[k])
+    if (!same) this.apply({ layout })
+  }
   spec(uid: number) { return specOf(this.catalog, findMonitor(this.state.layout, uid)!) }
 }
 

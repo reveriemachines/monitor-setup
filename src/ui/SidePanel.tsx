@@ -3,6 +3,7 @@ import { findMonitor, specOf } from '../core/geometry'
 import { DESK, MAX_ANGLE, MAX_MONITORS, MAX_Z } from '../core/limits'
 import { formatLength, heightOffDesk } from '../core/measure'
 import { heightRange, rotateBlocked, tiltRange } from '../core/placement'
+import { TOPS, topName } from '../core/tops'
 import type { MonitorState } from '../core/types'
 import { useAppState, type Store } from '../state/store'
 import { Button, Group, Slider } from './controls'
@@ -60,11 +61,20 @@ function LayoutPanel({ store, reveal }: Props) {
       )}
       <Group title="Desk">
         {viewOnly ? (
-          <dl><Row label="Width" value={size(layout.desk.width)} /><Row label="Depth" value={size(layout.desk.depth)} /></dl>
+          <dl><Row label="Width" value={size(layout.desk.width)} /><Row label="Depth" value={size(layout.desk.depth)} /><Row label="Top" value={topName(layout.desk.top)} /></dl>
         ) : (
           <>
             <Slider store={store} label="Width" value={layout.desk.width} min={DESK.minWidth} max={DESK.maxWidth} step={DESK.step} format={size} unit={unit} onChange={(width) => store.setDesk({ width })} />
             <Slider store={store} label="Depth" value={layout.desk.depth} min={DESK.minDepth} max={DESK.maxDepth} step={DESK.step} format={size} unit={unit} onChange={(depth) => store.setDesk({ depth })} />
+            <div className="tops" role="group" aria-label="Desk top">
+              <span>Top</span><span className="top-name" aria-hidden="true">{topName(layout.desk.top)}</span>
+              <div className="swatches">
+                {TOPS.map((t) => (
+                  <button key={t.id} type="button" title={t.name} aria-label={t.name} aria-pressed={t.id === layout.desk.top}
+                    style={{ background: t.swatch }} onClick={() => store.setDesk({ top: t.id })} />
+                ))}
+              </div>
+            </div>
           </>
         )}
       </Group>

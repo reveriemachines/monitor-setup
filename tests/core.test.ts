@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest'
 import { brands, calculatedSize, loadCatalog, searchCatalog, type CatalogFilter } from '../src/core/catalog'
 import { bodyBounds, sideEdge, specOf, toWorld } from '../src/core/geometry'
 import { backDepth, backShape, basePieces, bodySolids, standColumn } from '../src/core/shape'
+import { decodeLayout, encodeLayout } from '../src/core/link'
 import { defaultUnit, findGaps, formatLength, parseEntry } from '../src/core/measure'
 import { findOverlaps } from '../src/core/overlap'
 import { addMonitor, duplicateMonitor, moveMonitor, rotateMonitor, setAngle, setDesk, setMode, setTilt } from '../src/core/placement'
@@ -137,7 +138,7 @@ describe('placement', () => {
   })
   it('resizing the desk never moves a monitor', () => {
     const l = build(QHD, CHIN)
-    expect(setDesk(l, { width: 803.4, depth: 9999 })).toEqual({ desk: { width: 803, depth: 1000 }, monitors: l.monitors })
+    expect(setDesk(l, { width: 803.4, depth: 9999 })).toEqual({ desk: { width: 803, depth: 1000, top: 'oak' }, monitors: l.monitors })
   })
   it('duplicates every setting', () => {
     const l = patch(build(QHD), 1, { tilt: 7, angle: 12, content: 'code', orientation: 90, y: 340 })
@@ -247,5 +248,15 @@ describe('typed values', () => {
       if (mm === null) expect(got, text).toBeNull()
       else expect(got, text).toBeCloseTo(mm, 6)
     }
+  })
+})
+
+describe('desk top', () => {
+  it('goes into links only when it is not the default', () => {
+    const oak = build(QHD), marble = setDesk(oak, { top: 'marble' })
+    expect(encodeLayout(oak)).toMatch(/^v1_1600\.750_/)
+    expect(encodeLayout(marble)).toMatch(/^v1_1600\.750\.marble_/)
+    for (const l of [oak, marble]) expect(decodeLayout(catalog, encodeLayout(l))).toMatchObject({ ok: true, changed: false, layout: { desk: l.desk } })
+    expect(decodeLayout(catalog, 'v1_1600.750.lava')).toMatchObject({ ok: true, changed: true, layout: { desk: { top: 'oak' } } })
   })
 })

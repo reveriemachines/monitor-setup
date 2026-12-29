@@ -8,10 +8,10 @@ const MID_Z = BACK + D / 2, MID_Y = FLOOR + H / 2
 /** Window opening on the left wall: center along z, center height, width and height. */
 const WINDOW = { z: 260, y: FLOOR + 1500, w: 1900, h: 1500 }
 
-type Paint = (c: CanvasRenderingContext2D, w: number, h: number, random: () => number) => void
+export type Paint = (c: CanvasRenderingContext2D, w: number, h: number, random: () => number) => void
 
 /** Repeatable random numbers, so a room looks the same every time. */
-function seeded(seed: number) {
+export function seeded(seed: number) {
   return () => {
     seed = (seed + 0x6d2b79f5) | 0
     let t = Math.imul(seed ^ (seed >>> 15), 1 | seed)
@@ -38,10 +38,10 @@ const plaster = (color: string, shade: number): Paint => (c, w, h) => {
 }
 
 /** Soft gray clouds, worked out per pixel. Hundreds of faint canvas gradients would leave a visible line pattern. */
-function clouds(c: CanvasRenderingContext2D, w: number, h: number, base: number, random: () => number) {
+export function clouds(c: CanvasRenderingContext2D, w: number, h: number, base: number, random: () => number, contrast = 1) {
   const layers = [[210, 16], [90, 9], [34, 4]].map(([cell, strength]) => {
     const nx = Math.ceil(w / cell) + 2
-    return { cell, strength, nx, grid: Array.from({ length: nx * (Math.ceil(h / cell) + 2) }, () => random() * 2 - 1) }
+    return { cell, strength: strength * contrast, nx, grid: Array.from({ length: nx * (Math.ceil(h / cell) + 2) }, () => random() * 2 - 1) }
   })
   const smooth = (t: number) => t * t * (3 - 2 * t)
   const image = c.createImageData(w, h)
