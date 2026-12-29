@@ -1,3 +1,4 @@
+import { armReaches } from './arm'
 import { findMonitor, heightOverlap, positionForEdge, sideEdge, specOf, viewedBezel, viewedSize } from './geometry'
 import { MAX_X, MAX_Z, round1 } from './limits'
 import { heightRange, replaceMonitor } from './placement'
@@ -44,6 +45,7 @@ export function snapMonitor(
   const spec = specOf(catalog, m)
   const range = heightRange(spec, m.mode, m.orientation, m.tilt)
   const others = layout.monitors.filter((o) => o.uid !== uid)
+  const inReach = (at: MonitorState) => !at.arm || armReaches(spec, at, at.arm, layout.desk)
   const horizontal: Candidate[] = []
   const vertical: Candidate[] = []
 
@@ -51,6 +53,7 @@ export function snapMonitor(
     const target = { x: to.x ?? m.x, y: to.y ?? m.y, z: to.z ?? m.z }
     if (Math.abs(target.x) > MAX_X || Math.abs(target.z) > MAX_Z) return
     if (to.y !== undefined && (target.y < range.min - 0.05 || target.y > range.max + 0.05)) return
+    if (!inReach({ ...m, ...target })) return
     const distance = Math.hypot(target.x - m.x, target.y - m.y, target.z - m.z)
     if (distance <= SNAP_MM && toPx(m, target) <= SNAP_PX) list.push({ rank, distance, to, guide })
   }
@@ -128,5 +131,7 @@ export function snapMonitor(
     y: Math.min(range.max, Math.max(range.min, round1(to.y ?? m.y))),
     z: round1(to.z ?? m.z),
   }
+  // Two snaps can each be in reach of an arm and not both at once.
+  if (!inReach(next)) return { layout, guides: [] }
   return { layout: replaceMonitor(layout, next), guides: used.map((c) => c.guide) }
 }

@@ -1,11 +1,12 @@
 import { CONTENT } from '../core/content'
 import { findMonitor, specOf } from '../core/geometry'
 import { DESK, MAX_ANGLE, MAX_MONITORS, MAX_Z } from '../core/limits'
-import { formatLength, heightOffDesk } from '../core/measure'
+import { formatLength, heightOffDesk, weightText } from '../core/measure'
 import { vesaText } from '../core/catalog'
-import { heightRange, rotateBlocked, tiltRange } from '../core/placement'
+import { ARM } from '../core/arm'
+import { armLimits, heightLimits, partnerOf, rotateBlocked, supportOf, tiltRange } from '../core/placement'
 import { TOPS, topName } from '../core/tops'
-import type { MonitorState } from '../core/types'
+import type { ArmState, MonitorState } from '../core/types'
 import { useAppState, type Store } from '../state/store'
 import { Button, Group, Slider } from './controls'
 import { Icon } from './icons'
@@ -87,7 +88,14 @@ function MonitorPanel({ store, m }: { store: Store; m: MonitorState }) {
   const { layout, unit, viewOnly } = useAppState(store)
   const spec = specOf(store.catalog, m)
   const size = (v: number) => formatLength(v, unit)
-  const height = heightRange(spec, m.mode, m.orientation, m.tilt)
+  const height = heightLimits(store.catalog, layout, m)
+  const support = supportOf(m)
+  const arm = m.arm && { ...m.arm, ...armLimits(store.catalog, layout, m as MonitorState & { arm: ArmState }) }
+  const partner = partnerOf(layout, m)
+  // A monitor that already shares its arm with a third one has to leave it first.
+  const canShare = layout.monitors.filter((o) => o.uid !== m.uid && (o === partner || !partnerOf(layout, o)))
+  const label = (o: MonitorState) => `${layout.monitors.indexOf(o) + 1}. ${specOf(store.catalog, o).name}`
+  const across = (x: number) => (Math.abs(x) < 0.05 ? 'Desk center' : `${size(Math.abs(x))} ${x < 0 ? 'left' : 'right'}`)
   const tilt = tiltRange(spec, m.mode)
   const noStand = spec.stand ? null : 'This monitor has no stand, so it can only be mounted.'
   const full = layout.monitors.length >= MAX_MONITORS ? `A layout holds up to ${MAX_MONITORS} monitors.` : null
@@ -102,6 +110,7 @@ function MonitorPanel({ store, m }: { store: Store; m: MonitorState }) {
       <p className="dims">
         {size(spec.outerWidthMm)} × {size(spec.outerHeightMm)}
         {spec.placeholder && <span className="approx">Approximate size</span>}
+        {spec.weight && <span className="vesa">Weight: {weightText(spec, unit)}{spec.weight.note && `. ${spec.weight.note}`} <a href={spec.weight.source} target="_blank" rel="noreferrer">Source<span className="sr-only"> for the weight (opens the maker's site)</span></a></span>}
         {spec.vesa && <span className="vesa">VESA mount: {vesaText(spec)}{spec.vesa.note && `. ${spec.vesa.note}`} <a href={spec.vesa.source} target="_blank" rel="noreferrer">Source<span className="sr-only"> for the VESA pattern (opens the maker's site)</span></a></span>}
         {!!spec.estimated?.length && <span className="approx">Estimated: {spec.estimated.join(', ')}</span>}
       </p>
@@ -111,7 +120,8 @@ function MonitorPanel({ store, m }: { store: Store; m: MonitorState }) {
       <Group title="Position">
       {viewOnly ? (
         <dl>
-          <Row label="Support" value={m.mode === 'stand' ? 'Stand' : 'Mount'} />
+          <Row label="Support" value={{ stand: 'Stand', arm: 'Arm', mount: 'Mount' }[support]} />
+          {arm && <><Row label="Arm length" value={size(arm.length)} /><Row label="Clamp" value={across(arm.clampX)} />{partner && <Row label="Shares arm with" value={label(partner)} />}</>}
           <Row label="Front to back" value={depthText(m.z)} />
           <Row label="Angle" value={angleText(m.angle)} />
           <Row label="Tilt" value={tiltText(m.tilt)} />
@@ -120,12 +130,27 @@ function MonitorPanel({ store, m }: { store: Store; m: MonitorState }) {
         <>
           <div className="segmented" role="group" aria-label="Support">
             <Button reason={noStand} aria-pressed={m.mode === 'stand'} onClick={() => store.setMode(m.uid, 'stand')}>Stand</Button>
-            <Button aria-pressed={m.mode === 'mount'} onClick={() => store.setMode(m.uid, 'mount')}>Mount</Button>
+            <Button aria-pressed={support === 'arm'} onClick={() => store.setMode(m.uid, 'arm')}>Arm</Button>
+            <Button aria-pressed={support === 'mount'} onClick={() => store.setMode(m.uid, 'mount')}>Mount</Button>
           </div>
           {noStand && <p className="reason">{noStand}</p>}
+          {arm && (
+            <>
+              <Slider store={store} label="Arm length" value={arm.length} min={arm.shortest} max={ARM.max} step={ARM.step} format={size} unit={unit} onChange={(length) => store.setArm(m.uid, { length })} />
+              <Slider store={store} label="Clamp position" value={arm.clampX} min={arm.clamp.min} max={arm.clamp.max} ends={['Left', 'Right']} format={across} unit={unit} onChange={(clampX) => store.setArm(m.uid, { clampX })} />
+              {canShare.length > 0 && (
+                <label className="share">Share arm with
+                  <select className="field" value={partner?.uid ?? ''} onChange={(e) => store.shareArm(m.uid, e.target.value ? Number(e.target.value) : null)}>
+                    <option value="">No one</option>
+                    {canShare.map((o) => <option key={o.uid} value={o.uid}>{label(o)}</option>)}
+                  </select>
+                </label>
+              )}
+            </>
+          )}
           <Slider store={store} label="Height of center" value={m.y} min={height.min} max={height.max} format={size} unit={unit}
             onChange={(y, dragged) => store.drag(m.uid, { y }, { x: false, y: true }, dragged)} />
-          {height.min >= height.max && <p className="reason">This stand has a fixed height.</p>}
+          {height.min >= height.max && <p className="reason">{support === 'arm' ? 'The arm is at its limit here.' : 'This stand has a fixed height.'}</p>}
           <Slider store={store} label="Front to back" value={m.z} min={-MAX_Z} max={MAX_Z} ends={['Back', 'Front']} format={depthText} unit={unit} onChange={(z) => store.move(m.uid, { z })} />
           <Slider store={store} label="Angle" value={m.angle} min={-MAX_ANGLE} max={MAX_ANGLE} ends={['Left', 'Right']} format={angleText} unit="°" onChange={(a) => store.setAngle(m.uid, a)} />
           <Slider store={store} label="Tilt" value={m.tilt} min={tilt.min} max={tilt.max} ends={['Down', 'Up']} format={tiltText} unit="°" onChange={(t) => store.setTilt(m.uid, t)} />

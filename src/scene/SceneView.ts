@@ -5,6 +5,9 @@ import { formatLength, type Unit } from '../core/measure'
 import { layoutBounds } from '../core/placement'
 import type { MonitorState, Vec3 } from '../core/types'
 import type { AppState, Store } from '../state/store'
+import { armPose } from '../core/arm'
+import { partnerOf } from '../core/placement'
+import { ArmView } from './ArmView'
 import { contentKey, drawContent } from './content'
 import { Annotations } from './Label'
 import { MonitorView } from './MonitorView'
@@ -40,6 +43,7 @@ export class SceneView {
   private camera = new THREE.PerspectiveCamera(LENS, 1, 20, 20000)
   private controls: OrbitControls
   private monitors = new Map<number, MonitorView>()
+  private arms = new Map<number, ArmView>()
   private desk = new THREE.Group()
   private deskTop = new THREE.Mesh<THREE.BufferGeometry, THREE.Material>()
   private legs: THREE.Mesh[] = []
@@ -140,6 +144,7 @@ export class SceneView {
     this.cleanup.forEach((fn) => fn())
     this.controls.dispose()
     this.monitors.forEach((m) => m.dispose())
+    this.arms.forEach((a) => a.dispose())
     this.textures.forEach((t) => t.dispose())
     this.room?.dispose()
     this.deskTop.geometry.dispose()
@@ -275,6 +280,12 @@ export class SceneView {
       view.dispose()
       this.monitors.delete(uid)
     }
+    for (const [uid, view] of this.arms) {
+      const m = findMonitor(layout, uid)
+      if (m?.arm && specOf(this.store.catalog, m) === view.spec) continue
+      view.dispose()
+      this.arms.delete(uid)
+    }
     const used = new Set<string>()
     for (const [i, m] of layout.monitors.entries()) {
       let view = this.monitors.get(m.uid)
@@ -284,6 +295,16 @@ export class SceneView {
         this.scene.add(view.group)
       }
       view.update(m)
+      if (m.arm) {
+        let arm = this.arms.get(m.uid)
+        if (!arm) {
+          arm = new ArmView(m.uid, view.spec, DESK_THICKNESS)
+          this.arms.set(m.uid, arm)
+          this.scene.add(arm.group)
+        }
+        const other = partnerOf(layout, m)
+        arm.update(m, layout.desk, other ? armPose(specOf(this.store.catalog, other), other, layout.desk).post.y : null)
+      }
       const key = contentKey(view.spec, m.orientation, m.content, i + 1)
       used.add(key)
       view.setPicture(this.texture(key, () => drawContent(view!.spec, m.orientation, m.content, i + 1)))
@@ -501,7 +522,7 @@ export class SceneView {
 
   private pick(e: PointerEvent) {
     this.aim(e)
-    const hit = this.raycaster.intersectObjects([...this.monitors.values()].flatMap((m) => m.pickable).filter((o) => o.visible && o.parent?.visible), false)[0]
+    const hit = this.raycaster.intersectObjects([...this.monitors.values(), ...this.arms.values()].flatMap((m) => m.pickable).filter((o) => o.visible && o.parent?.visible), false)[0]
     return hit ? { uid: hit.object.userData.uid as number, point: hit.point } : null
   }
 

@@ -127,7 +127,7 @@ describe('acceptance tests', () => {
   })
 
   it('T10 reports overhang without a stand warning', () => {
-    const l = setDesk(build('generic-49-dqhd-curved'), { width: 1000 })
+    const l = setDesk(catalog, build('generic-49-dqhd-curved'), { width: 1000 })
     const m = measure(catalog, l)
     close(m.overhangLeft, 72.1)
     close(m.overhangRight, 72.1)
@@ -154,7 +154,7 @@ describe('acceptance tests', () => {
     set(5, { mode: 'mount', y: 900.9, orientation: 90, tilt: 30, angle: 90 })
     set(6, { x: -1999.9, z: -599.9, orientation: 270, content: 'off' })
     set(8, { tilt: 20, angle: -90, content: 'spreadsheet' })
-    return setDesk(l, { width: 2130, depth: 910 })
+    return setDesk(catalog, l, { width: 2130, depth: 910 })
   }
 
   it('T12 restores an 8-monitor layout exactly from a short link', () => {

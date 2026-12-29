@@ -19,6 +19,16 @@ export const formatLength = (mm: number, unit: Unit) => {
   return `${v === '-0.0' ? '0.0' : v} ${unit}`
 }
 
+/** Kilograms with centimeters, pounds with inches. */
+export const formatWeight = (kg: number, unit: Unit) => (unit === 'in' ? `${(kg / 0.45359237).toFixed(1)} lb` : `${kg.toFixed(1)} kg`)
+
+/** The maker's weights in words, or null for placeholders. */
+export function weightText({ weight: w }: MonitorSpec, unit: Unit): string | null {
+  if (!w) return null
+  const parts = [w.withoutStandKg !== null && `${formatWeight(w.withoutStandKg, unit)} without stand`, w.withStandKg !== null && `${formatWeight(w.withStandKg, unit)} with stand`].filter(Boolean)
+  return parts.length ? parts.join(', ') : 'not confirmed'
+}
+
 /**
  * Reads a typed slider value: millimeters for a length, degrees for '°'. A plain number uses the unit on screen,
  * and 'cm', 'mm', 'in' or a double quote sets another. 'back', 'left' or 'down' make it negative. Null if it can't be read.

@@ -1,7 +1,8 @@
+import { ARM, armHeights, armReaches, clampLimit, clampRange, fitArm, shortestArm, type Keep } from './arm'
 import { DEFAULT_CONTENT } from './content'
 import { baseCenter, bodyBounds, findMonitor, heightOverlap, isPortrait, positionForEdge, sideEdge, specOf, verticalReach } from './geometry'
 import { ceil1, clamp, clampDesk, DEFAULT_DESK, floor1, MAX_ANGLE, MAX_MONITORS, MAX_TOP, MAX_X, MAX_Z, MOUNT_TILT, round1 } from './limits'
-import type { Catalog, Desk, Layout, Mode, MonitorSpec, MonitorState, Orientation } from './types'
+import type { ArmState, Catalog, Desk, Layout, Mode, MonitorSpec, MonitorState, Orientation, Support } from './types'
 
 export interface Change { layout: Layout; message?: string }
 
@@ -11,6 +12,12 @@ const TOUCH_MM = 1
 
 export const replaceMonitor = (layout: Layout, next: MonitorState): Layout =>
   ({ ...layout, monitors: layout.monitors.map((m) => (m.uid === next.uid ? next : m)) })
+
+export const supportOf = (m: MonitorState): Support => (m.arm ? 'arm' : m.mode)
+
+/** Puts a changed monitor into the layout, within reach of its arm if it has one. */
+const settle = (catalog: Catalog, layout: Layout, next: MonitorState, keep?: Keep): Layout =>
+  replaceMonitor(layout, fitArm(specOf(catalog, next), next, layout.desk, keep))
 
 const nextUid = (layout: Layout) => Math.max(0, ...layout.monitors.map((m) => m.uid)) + 1
 
@@ -26,6 +33,14 @@ export function heightRange(spec: MonitorSpec, mode: Mode, orientation: Orientat
     max = Math.min(max, spec.stand.maxTopMm - half)
   }
   return { min: ceil1(min), max: floor1(max) }
+}
+
+/** Allowed heights for one monitor in its layout, including what its arm can hold. */
+export function heightLimits(catalog: Catalog, layout: Layout, m: MonitorState) {
+  const spec = specOf(catalog, m), r = heightRange(spec, m.mode, m.orientation, m.tilt)
+  if (!m.arm) return r
+  const a = armHeights(spec, m, m.arm, layout.desk)
+  return { min: Math.min(m.y, Math.max(r.min, a.min)), max: Math.max(m.y, Math.min(r.max, a.max)) }
 }
 
 export const tiltRange = (spec: MonitorSpec, mode: Mode) =>
@@ -53,8 +68,9 @@ export function clampMonitor(spec: MonitorSpec, m: MonitorState): MonitorState {
   if (!fits(spec, mode, orientation, 0)) orientation = 0
   while (tilt !== 0 && !fits(spec, mode, orientation, tilt)) tilt -= Math.sign(tilt)
   const hr = heightRange(spec, mode, orientation, tilt)
+  const { arm, ...rest } = m
   return {
-    ...m, mode, tilt, orientation,
+    ...rest, ...(arm && mode === 'mount' ? { arm } : {}), mode, tilt, orientation,
     x: clamp(round1(m.x), -MAX_X, MAX_X),
     y: clamp(round1(m.y), hr.min, hr.max),
     z: clamp(round1(m.z), -MAX_Z, MAX_Z),
@@ -94,15 +110,19 @@ export function duplicateMonitor(catalog: Catalog, layout: Layout, uid: number):
   const source = findMonitor(layout, uid)
   if (!source) return { layout }
   if (layout.monitors.length >= MAX_MONITORS) return { layout, message: `A layout holds up to ${MAX_MONITORS} monitors.` }
-  const copy = placeBeside(catalog, layout, specOf(catalog, source), { ...source, uid: nextUid(layout) })
+  const spec = specOf(catalog, source)
+  const beside = placeBeside(catalog, layout, spec, { ...source, uid: nextUid(layout) })
+  const copy = beside.arm ? attach(spec, beside, layout.desk, beside.arm.clampX + beside.x - source.x, beside.arm.length) : beside
   return { uid: copy.uid, layout: { ...layout, monitors: [...layout.monitors, copy] } }
 }
 
 export const deleteMonitor = (layout: Layout, uid: number): Layout =>
-  ({ ...layout, monitors: layout.monitors.filter((m) => m.uid !== uid) })
+  ({ ...layout, monitors: leaveShared(layout, uid).monitors.filter((m) => m.uid !== uid) })
 
-export const setDesk = (layout: Layout, desk: Partial<Desk>): Layout =>
-  ({ ...layout, desk: clampDesk({ ...layout.desk, ...desk }) })
+export function setDesk(catalog: Catalog, layout: Layout, change: Partial<Desk>): Layout {
+  const desk = clampDesk({ ...layout.desk, ...change })
+  return { ...layout, desk, monitors: layout.monitors.map((m) => (m.arm ? fitArm(specOf(catalog, m), m, desk) : m)) }
+}
 
 export function setContent(layout: Layout, content: string, uid?: number): Layout {
   return { ...layout, monitors: layout.monitors.map((m) => (uid === undefined || m.uid === uid ? { ...m, content } : m)) }
@@ -113,7 +133,9 @@ export function setContent(layout: Layout, content: string, uid?: number): Layou
 export function moveMonitor(catalog: Catalog, layout: Layout, uid: number, to: { x?: number; y?: number; z?: number }): Layout {
   const m = findMonitor(layout, uid)
   if (!m) return layout
-  const next = clampMonitor(specOf(catalog, m), { ...m, ...to })
+  const spec = specOf(catalog, m)
+  const keep = to.x === undefined && to.z !== undefined ? 'z' : 'x'
+  const next = fitArm(spec, clampMonitor(spec, { ...m, ...to }), layout.desk, keep)
   return next.x === m.x && next.y === m.y && next.z === m.z ? layout : replaceMonitor(layout, next)
 }
 
@@ -164,29 +186,107 @@ export function setAngle(catalog: Catalog, start: Layout, uid: number, angle: nu
     a += Math.sign(m.angle - a)
     next = at(a)
   }
-  return replaceMonitor(start, { ...next, angle: a + 0, x: round1(next.x), z: round1(next.z) })
+  return settle(catalog, start, { ...next, angle: a + 0, x: round1(next.x), z: round1(next.z) })
 }
 
 export function setTilt(catalog: Catalog, layout: Layout, uid: number, tilt: number): Layout {
   const m = findMonitor(layout, uid)
-  return m ? replaceMonitor(layout, clampMonitor(specOf(catalog, m), { ...m, tilt })) : layout
+  return m ? settle(catalog, layout, clampMonitor(specOf(catalog, m), { ...m, tilt })) : layout
 }
 
 /* ---------- Stand, mount and orientation ---------- */
 
-export function setMode(catalog: Catalog, layout: Layout, uid: number, mode: Mode): Change {
+/** Gives a monitor an arm, long enough to hold it where it is if any arm can. */
+function attach(spec: MonitorSpec, m: MonitorState, desk: Desk, x = m.x, atLeast: number = ARM.start): MonitorState {
+  const limit = clampLimit(desk), clampX = clamp(Math.round(x), -limit, limit) + 0
+  const held = armReaches(spec, m, { length: atLeast, clampX }, desk)
+  return fitArm(spec, { ...m, arm: { length: held ? atLeast : clamp(shortestArm(spec, m, clampX, desk), atLeast, ARM.max), clampX } }, desk)
+}
+
+const withoutPartner = (m: MonitorState): MonitorState => {
+  if (m.arm?.with === undefined) return m
+  const { with: _, ...arm } = m.arm
+  return { ...m, arm }
+}
+/** The monitor that shares this one's clamp and post, if any. */
+export const partnerOf = (layout: Layout, m: MonitorState) => (m.arm?.with === undefined ? undefined : findMonitor(layout, m.arm.with))
+
+/** Makes a shared arm single again. Both monitors keep their place, and the clamp stays where it is. */
+function leaveShared(layout: Layout, uid: number): Layout {
+  const m = findMonitor(layout, uid), other = m && partnerOf(layout, m)
+  return m && other ? replaceMonitor(replaceMonitor(layout, withoutPartner(m)), withoutPartner(other)) : layout
+}
+
+/**
+ * Puts two monitors on one clamp and post, halfway between them. Each keeps its own height and arm length. With
+ * null, the other monitor gets its own clamp again.
+ */
+export function shareArm(catalog: Catalog, layout: Layout, uid: number, otherUid: number | null): Change {
   const m = findMonitor(layout, uid)
-  if (!m || m.mode === mode) return { layout }
+  if (!m?.arm || uid === otherUid || (m.arm.with ?? null) === otherUid) return { layout }
+  const old = partnerOf(layout, m)
+  let next = leaveShared(layout, uid)
+  if (old?.arm) next = replaceMonitor(next, attach(specOf(catalog, old), old, layout.desk, old.x, old.arm.length))
+  const other = otherUid === null ? undefined : findMonitor(next, otherUid)
+  if (other) {
+    next = leaveShared(next, other.uid)
+    const { arm: _, ...free } = other
+    const x = (m.x + other.x) / 2
+    const join = (from: MonitorState, length: number, partner: number) => {
+      const held = attach(specOf(catalog, from), from, layout.desk, x, length)
+      next = replaceMonitor(next, { ...held, arm: { ...held.arm!, with: partner } })
+    }
+    join(m, m.arm.length, other.uid)
+    join(clampMonitor(specOf(catalog, other), { ...free, mode: 'mount' }), other.arm?.length ?? m.arm.length, uid)
+  }
+  const moved = layout.monitors.some((a) => {
+    const b = findMonitor(next, a.uid)!
+    return a.x !== b.x || a.y !== b.y || a.z !== b.z
+  })
+  return { layout: next, message: moved ? `Changed position to fit the ${other ? 'shared arm' : 'arm'}'s range.` : undefined }
+}
+
+/** Shortest length and clamp positions that leave the monitor, and any partner, where they are. */
+export function armLimits(catalog: Catalog, layout: Layout, m: MonitorState & { arm: ArmState }) {
+  const spec = specOf(catalog, m), other = partnerOf(layout, m)
+  const mine = clampRange(spec, m, m.arm, layout.desk)
+  const theirs = other?.arm ? clampRange(specOf(catalog, other), other, other.arm, layout.desk) : mine
+  return {
+    shortest: Math.min(m.arm.length, shortestArm(spec, m, m.arm.clampX, layout.desk)),
+    clamp: { min: Math.max(mine.min, theirs.min), max: Math.min(mine.max, theirs.max) },
+  }
+}
+
+export function setArm(catalog: Catalog, layout: Layout, uid: number, change: { length?: number; clampX?: number }): Layout {
+  const m = findMonitor(layout, uid)
+  if (!m?.arm) return layout
+  const limits = armLimits(catalog, layout, m as MonitorState & { arm: ArmState })
+  const arm: ArmState = {
+    ...m.arm,
+    length: clamp(Math.round(change.length ?? m.arm.length), limits.shortest, ARM.max),
+    clampX: clamp(Math.round(change.clampX ?? m.arm.clampX), limits.clamp.min, limits.clamp.max) + 0,
+  }
+  if (arm.length === m.arm.length && arm.clampX === m.arm.clampX) return layout
+  const next = settle(catalog, layout, { ...m, arm }), other = partnerOf(layout, m)
+  return other?.arm ? settle(catalog, next, { ...other, arm: { ...other.arm, clampX: arm.clampX } }) : next
+}
+
+export function setMode(catalog: Catalog, layout: Layout, uid: number, support: Support): Change {
+  const m = findMonitor(layout, uid)
+  if (!m || supportOf(m) === support) return { layout }
+  const mode: Mode = support === 'stand' ? 'stand' : 'mount'
   const spec = specOf(catalog, m)
   if (mode === 'stand' && !spec.stand) return { layout, message: 'This monitor has no stand, so it can only be mounted.' }
-  const next = clampMonitor(spec, { ...m, mode })
+  const { arm: _, ...free } = m
+  let next = clampMonitor(spec, { ...free, mode })
+  if (support === 'arm') next = attach(spec, next, layout.desk)
   const changed = [
-    next.y !== m.y && 'height', next.tilt !== m.tilt && 'tilt', next.orientation !== m.orientation && 'orientation',
+    (next.x !== m.x || next.z !== m.z) && 'position', next.y !== m.y && 'height', next.tilt !== m.tilt && 'tilt', next.orientation !== m.orientation && 'orientation',
   ].filter(Boolean) as string[]
   const list = changed.length > 1 ? `${changed.slice(0, -1).join(', ')} and ${changed.at(-1)}` : changed[0]
   return {
-    layout: replaceMonitor(layout, next),
-    message: changed.length ? `Changed ${list} to fit the ${mode === 'stand' ? "stand's" : "mount's"} range.` : undefined,
+    layout: replaceMonitor(leaveShared(layout, uid), next),
+    message: changed.length ? `Changed ${list} to fit the ${support}'s range.` : undefined,
   }
 }
 
@@ -209,7 +309,7 @@ export function rotateMonitor(catalog: Catalog, layout: Layout, uid: number): Ch
     return { layout, message: `Can't rotate: the stand doesn't go high enough to keep the ${isPortrait(orientation) ? 'portrait ' : ''}screen off the desk.` }
   const y = clamp(m.y, range.min, range.max)
   return {
-    layout: replaceMonitor(layout, { ...m, orientation, y }),
+    layout: settle(catalog, layout, { ...m, orientation, y }),
     message: y > m.y ? 'Raised the monitor so it clears the desk.' : y < m.y ? 'Lowered the monitor to stay within the height limit.' : undefined,
   }
 }

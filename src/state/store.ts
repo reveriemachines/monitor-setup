@@ -5,7 +5,7 @@ import { findOverlaps, findStandWarnings, type Warning } from '../core/overlap'
 import * as place from '../core/placement'
 import { snapMonitor, type Guide } from '../core/snapping'
 import { isRoomId, ROOMS, type RoomId } from '../core/rooms'
-import type { Catalog, Desk, Layout, Mode, Vec3 } from '../core/types'
+import type { Catalog, Desk, Layout, Support, Vec3 } from '../core/types'
 
 const HISTORY = 100
 const ROOM_KEY = 'monitor-arranger-room'
@@ -176,10 +176,12 @@ export class Store {
     this.apply({ layout })
   }
   setTilt(uid: number, tilt: number) { this.apply({ layout: place.setTilt(this.catalog, this.state.layout, uid, tilt) }) }
-  setMode(uid: number, mode: Mode) { this.apply(place.setMode(this.catalog, this.state.layout, uid, mode)) }
+  setMode(uid: number, support: Support) { this.apply(place.setMode(this.catalog, this.state.layout, uid, support)) }
+  setArm(uid: number, arm: { length?: number; clampX?: number }) { this.apply({ layout: place.setArm(this.catalog, this.state.layout, uid, arm) }) }
+  shareArm(uid: number, other: number | null) { this.apply(place.shareArm(this.catalog, this.state.layout, uid, other)) }
   rotate(uid: number) { this.apply(place.rotateMonitor(this.catalog, this.state.layout, uid)) }
   setDesk(desk: Partial<Desk>) {
-    const now = this.state.layout, layout = place.setDesk(now, desk)
+    const now = this.state.layout, layout = place.setDesk(this.catalog, now, desk)
     const same = (Object.keys(layout.desk) as (keyof Desk)[]).every((k) => layout.desk[k] === now.desk[k])
     if (!same) this.apply({ layout })
   }

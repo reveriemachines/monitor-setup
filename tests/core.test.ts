@@ -3,9 +3,10 @@ import { brands, calculatedSize, loadCatalog, searchCatalog, vesaText, type Cata
 import { bodyBounds, sideEdge, specOf, toWorld } from '../src/core/geometry'
 import { backDepth, backShape, basePieces, bodySolids, standColumn } from '../src/core/shape'
 import { decodeLayout, encodeLayout } from '../src/core/link'
-import { defaultUnit, findGaps, formatLength, parseEntry } from '../src/core/measure'
+import { defaultUnit, findGaps, formatLength, parseEntry, weightText } from '../src/core/measure'
 import { findOverlaps } from '../src/core/overlap'
-import { addMonitor, duplicateMonitor, moveMonitor, rotateMonitor, setAngle, setDesk, setMode, setTilt } from '../src/core/placement'
+import { ARM, armPose, armReaches } from '../src/core/arm'
+import { addMonitor, deleteMonitor, duplicateMonitor, moveMonitor, rotateMonitor, setAngle, setArm, setDesk, setMode, setTilt, shareArm } from '../src/core/placement'
 import { snapMonitor } from '../src/core/snapping'
 import { build, catalog, CHIN, get, near, patch, QHD, rawCatalog } from './helpers'
 
@@ -33,7 +34,7 @@ describe('catalog', () => {
     }
     expect(loadCatalog([null, 3, 'x']).problems).toHaveLength(3)
   })
-  it('requires every real monitor to have a VESA pattern stated by its maker', () => {
+  it('requires every real monitor to have a VESA pattern and weight stated by its maker', () => {
     // A new brand needs its own site added here. Shops and review sites never belong in this list.
     const makerSites: Record<string, string[]> = {
       Dell: ['dell.com'], Apple: ['apple.com'], LG: ['lg.com'], Samsung: ['samsung.com'], ASUS: ['asus.com'], BenQ: ['benq.com'],
@@ -46,11 +47,19 @@ describe('catalog', () => {
       const host = new URL(e.vesa.source).hostname
       expect((makerSites[e.brand] ?? []).some((s) => host === s || host.endsWith(`.${s}`)), `${e.id}: ${host} is not the maker's site`).toBe(true)
       expect(e.vesa.patternsMm.length > 0, e.id).toBe(!unconfirmed.includes(e.id))
+      const scale = new URL(e.weight.source).hostname
+      expect((makerSites[e.brand] ?? []).some((s) => scale === s || scale.endsWith(`.${s}`)), `${e.id}: ${scale} is not the maker's site`).toBe(true)
+      expect(e.weight.withoutStandKg !== null || e.weight.withStandKg !== null, e.id).toBe(e.id !== 'hp-z24f-g3')
     }
     const cases: [string, (e: any) => void][] = [
       ['missing field vesa', (e) => delete e.vesa],
       ['vesa.patternsMm', (e) => (e.vesa.patternsMm = '100x100')],
       ['vesa.source', (e) => delete e.vesa.source],
+      ['missing field weight', (e) => delete e.weight],
+      ['weight.withStandKg', (e) => (e.weight.withStandKg = 0)],
+      ['weight is more', (e) => (e.weight.withoutStandKg = 50)],
+      ['weight.source', (e) => (e.weight.source = 'dell.com')],
+      ['weight.note', (e) => (e.weight = { withoutStandKg: null, withStandKg: null, source: e.weight.source })],
       ['vesa.note', (e) => (e.vesa = { patternsMm: [], source: e.vesa.source })],
     ]
     for (const [reason, edit] of cases) {
@@ -58,6 +67,9 @@ describe('catalog', () => {
       edit(real)
       expect(loadCatalog([real]).problems[0]?.reason).toContain(reason)
     }
+    expect(weightText(catalog.get('asus-pa278qv')!, 'cm')).toBe('4.8 kg without stand, 7.6 kg with stand')
+    expect(weightText(catalog.get('viewsonic-vp2756-4k')!, 'in')).toBe('16.6 lb with stand')
+    expect(weightText(catalog.get(QHD)!, 'cm')).toBeNull()
     expect(vesaText(catalog.get('msi-mag-274qrf-qd-e2')!)).toBe('75 × 75 mm')
     expect(vesaText(catalog.get('lenovo-thinkvision-p49w-30')!)).toBe('100 × 100 or 200 × 100 mm')
     expect(vesaText(catalog.get('samsung-smart-m8-m80b')!)).toBe('not confirmed')
@@ -168,7 +180,7 @@ describe('placement', () => {
   })
   it('resizing the desk never moves a monitor', () => {
     const l = build(QHD, CHIN)
-    expect(setDesk(l, { width: 803.4, depth: 9999 })).toEqual({ desk: { width: 803, depth: 1000, top: 'oak' }, monitors: l.monitors })
+    expect(setDesk(catalog, l, { width: 803.4, depth: 9999 })).toEqual({ desk: { width: 803, depth: 1000, top: 'oak' }, monitors: l.monitors })
   })
   it('duplicates every setting', () => {
     const l = patch(build(QHD), 1, { tilt: 7, angle: 12, content: 'code', orientation: 90, y: 340 })
@@ -283,10 +295,187 @@ describe('typed values', () => {
 
 describe('desk top', () => {
   it('goes into links only when it is not the default', () => {
-    const oak = build(QHD), marble = setDesk(oak, { top: 'marble' })
+    const oak = build(QHD), marble = setDesk(catalog, oak, { top: 'marble' })
     expect(encodeLayout(oak)).toMatch(/^v1_1600\.750_/)
     expect(encodeLayout(marble)).toMatch(/^v1_1600\.750\.marble_/)
     for (const l of [oak, marble]) expect(decodeLayout(catalog, encodeLayout(l))).toMatchObject({ ok: true, changed: false, layout: { desk: l.desk } })
     expect(decodeLayout(catalog, 'v1_1600.750.lava')).toMatchObject({ ok: true, changed: true, layout: { desk: { top: 'oak' } } })
+  })
+})
+
+describe('desk arm', () => {
+  const armed = (id = QHD) => setMode(catalog, build(id), 1, 'arm').layout
+  const held = (l: ReturnType<typeof build>, uid = 1) => { const m = get(l, uid); return armReaches(specOf(catalog, m), m, m.arm!, l.desk) }
+  const joints = (l: ReturnType<typeof build>) => { const m = get(l, 1); return armPose(specOf(catalog, m), m, l.desk) }
+
+  it('holds every monitor where it already is', () => {
+    for (const id of catalog.keys()) {
+      const before = get(setMode(catalog, build(id), 1, 'mount').layout, 1), l = armed(id), m = get(l, 1)
+      expect(m, id).toMatchObject({ x: before.x, y: before.y, mode: 'mount' })
+      // Deep bodies come forward a little so that the arm fits behind them.
+      expect(m.z, id).toBeGreaterThanOrEqual(before.z)
+      expect(m.z - before.z, id).toBeLessThan(specOf(catalog, m).bodyDepthMm < 75 ? 0.1 : 60)
+      expect(held(l), id).toBe(true)
+    }
+  })
+  it('keeps every monitor off the desk in any orientation and tilt', () => {
+    for (const id of catalog.keys()) {
+      let l = armed(id)
+      for (let turn = 0; turn < 4; turn++, l = rotateMonitor(catalog, l, 1).layout)
+        for (const tilt of [-30, -15, 0, 15, 30]) {
+          const n = setTilt(catalog, l, 1, tilt), m = get(n, 1)
+          expect(held(n), `${id} ${turn} ${tilt}`).toBe(true)
+          expect(bodyBounds(specOf(catalog, m), m).minY, `${id} ${turn} ${tilt}`).toBeGreaterThan(-0.2)
+        }
+    }
+  })
+  it('draws both links at half the arm length', () => {
+    for (const to of [{ x: 0 }, { x: 260 }, { x: -260 }, { y: 520 }, { z: 100 }]) {
+      const l = moveMonitor(catalog, armed(), 1, to), p = joints(l), half = get(l, 1).arm!.length / 2
+      expect(Math.hypot(p.elbow.x - p.post.x, p.elbow.z - p.post.z)).toBeCloseTo(half, 0)
+      expect(Math.hypot(p.end.x - p.elbow.x, p.end.y - p.elbow.y - 36, p.end.z - p.elbow.z)).toBeCloseTo(half, 0)
+    }
+  })
+  it('keeps the elbow behind the screen', () => {
+    for (const x of [-300, 0, 300]) for (const y of [200, 800]) for (const angle of [-30, 0, 30]) for (const length of [ARM.min, ARM.max]) {
+      let l = setAngle(catalog, moveMonitor(catalog, armed(), 1, { x, y }), 1, angle)
+      l = setArm(catalog, l, 1, { length })
+      const m = get(l, 1), p = joints(l), rad = (angle * Math.PI) / 180
+      const ahead = (p.elbow.x - m.x) * Math.sin(rad) + (p.elbow.z - m.z) * Math.cos(rad)
+      expect(ahead, `${x} ${y} ${angle} ${length}`).toBeLessThan(-specOf(catalog, m).bodyDepthMm)
+    }
+  })
+  it('stops a monitor at the end of the arm, in the direction it was moved', () => {
+    const l = armed(), start = get(l, 1)
+    const right = get(moveMonitor(catalog, l, 1, { x: 1500 }), 1)
+    expect(right.x).toBeGreaterThan(450); expect(right.x).toBeLessThan(500)
+    expect(right).toMatchObject({ y: start.y, z: start.z })
+    const front = get(moveMonitor(catalog, l, 1, { z: 600 }), 1)
+    expect(front.z).toBeGreaterThan(250); expect(front.z).toBeLessThan(300)
+    expect(front).toMatchObject({ x: start.x, y: start.y })
+    const up = get(moveMonitor(catalog, l, 1, { y: 1500 }), 1)
+    expect(up.y).toBe(800)
+    expect(up).toMatchObject({ x: start.x, z: start.z })
+  })
+  it('never moves the monitor when the arm or clamp changes', () => {
+    const l = moveMonitor(catalog, armed(), 1, { x: 300 }), at = get(l, 1)
+    for (const change of [{ length: 0 }, { length: 5000 }, { clampX: -5000 }, { clampX: 5000 }]) {
+      const n = setArm(catalog, l, 1, change)
+      expect(get(n, 1)).toMatchObject({ x: at.x, y: at.y, z: at.z })
+      expect(held(n)).toBe(true)
+    }
+    expect(get(setArm(catalog, l, 1, { length: 5000 }), 1).arm!.length).toBe(ARM.max)
+  })
+  it('goes away with a stand or plain mount, and is copied with its monitor', () => {
+    const l = armed()
+    expect(get(setMode(catalog, l, 1, 'mount').layout, 1)).not.toHaveProperty('arm')
+    expect(get(setMode(catalog, l, 1, 'stand').layout, 1)).not.toHaveProperty('arm')
+    const two = duplicateMonitor(catalog, l, 1).layout
+    expect(get(two, 2).arm).toBeDefined()
+    expect(held(two, 2)).toBe(true)
+  })
+  it('keeps working, and survives a link, through random changes', () => {
+    let seed = 7
+    const random = (lo: number, hi: number) => { seed = (seed * 16807) % 2147483647; return lo + (seed / 2147483647) * (hi - lo) }
+    for (const id of ['generic-27-qhd', 'samsung-odyssey-neo-g9-g95nc', 'lg-28mq780', 'dell-u2723qe']) {
+      let l = armed(id)
+      for (let i = 0; i < 300; i++) {
+        l = [
+          () => moveMonitor(catalog, l, 1, { x: random(-2000, 2000) }), () => moveMonitor(catalog, l, 1, { y: random(0, 1800) }),
+          () => moveMonitor(catalog, l, 1, { z: random(-600, 600) }), () => setAngle(catalog, l, 1, random(-90, 90)),
+          () => setTilt(catalog, l, 1, random(-30, 30)), () => rotateMonitor(catalog, l, 1).layout,
+          () => setArm(catalog, l, 1, { length: random(200, 800) }), () => setArm(catalog, l, 1, { clampX: random(-1200, 1200) }),
+          () => setDesk(catalog, l, { width: random(800, 2400), depth: random(500, 1000) }),
+        ][Math.floor(random(0, 9))]()
+        const m = get(l, 1)
+        expect(held(l), `${id} step ${i}`).toBe(true)
+        expect(bodyBounds(specOf(catalog, m), m).minY).toBeGreaterThan(-0.2)
+        expect(Object.values(joints(l)).every((p) => Number.isFinite(p.x + p.y + p.z))).toBe(true)
+        expect(decodeLayout(catalog, encodeLayout(l))).toMatchObject({ ok: true, changed: false, layout: l })
+      }
+    }
+  })
+  it('reads arms from links, and repairs impossible ones', () => {
+    expect(encodeLayout(armed())).toMatch(/_generic-27-qhd\.a500x0\./)
+    const r = decodeLayout(catalog, 'v1_1600.750_generic-27-qhd.a99999x-9000.0.4000.0.0.0.0.color')
+    expect(r).toMatchObject({ ok: true, changed: true })
+    if (r.ok) { expect(get(r.layout, 1).arm).toEqual({ length: 700, clampX: -750 }); expect(held(r.layout)).toBe(true) }
+    expect(decodeLayout(catalog, 'v1_1600.750_generic-27-qhd.a600.0.4000.0.0.0.0.color').ok).toBe(false)
+  })
+})
+
+describe('shared desk arm', () => {
+  type L = ReturnType<typeof build>
+  const pair = (a = QHD, b = QHD) => shareArm(catalog, setMode(catalog, build(a, b), 1, 'arm').layout, 1, 2).layout
+  /** Every partner points back, shares the clamp and is within reach. */
+  const sound = (l: L) => l.monitors.every((m) => {
+    if (!m.arm) return true
+    const o = l.monitors.find((x) => x.uid === m.arm!.with)
+    return armReaches(specOf(catalog, m), m, m.arm, l.desk) && (m.arm.with === undefined || (o?.arm?.with === m.uid && o.arm.clampX === m.arm.clampX))
+  })
+
+  it('holds two monitors side by side where they already are', () => {
+    const before = setMode(catalog, build(QHD, QHD), 1, 'arm').layout, l = pair()
+    for (const uid of [1, 2]) expect(get(l, uid)).toMatchObject({ x: get(before, uid).x, z: get(before, uid).z, mode: 'mount', arm: { with: 3 - uid } })
+    expect(get(l, 1).arm!.clampX).toBe(Math.round((get(l, 1).x + get(l, 2).x) / 2))
+    expect(sound(l)).toBe(true)
+  })
+  it('moves the clamp for both, and heights and lengths for one', () => {
+    const l = setArm(catalog, pair(), 1, { length: 700 }), n = setArm(catalog, l, 1, { clampX: get(l, 1).arm!.clampX - 20 })
+    expect(get(l, 2).arm!.length).toBe(get(pair(), 2).arm!.length)
+    expect(sound(n)).toBe(true)
+    const up = moveMonitor(catalog, l, 1, { y: 700 })
+    expect(get(up, 1).y).toBe(700)
+    expect(get(up, 2)).toEqual(get(l, 2))
+  })
+  it('leaves a single arm when either monitor goes', () => {
+    const l = pair(), clampX = get(l, 1).arm!.clampX
+    for (const n of [deleteMonitor(l, 1), setMode(catalog, l, 1, 'stand').layout, setMode(catalog, l, 1, 'mount').layout]) {
+      expect(get(n, 2).arm).toEqual({ length: get(l, 2).arm!.length, clampX })
+      expect(get(n, 2)).toMatchObject({ x: get(l, 2).x, y: get(l, 2).y, z: get(l, 2).z })
+    }
+    const apart = shareArm(catalog, l, 1, null).layout
+    expect(get(apart, 1).arm).not.toHaveProperty('with')
+    expect(get(apart, 2).arm!.clampX).toBe(Math.round(get(l, 2).x))
+    expect(sound(apart)).toBe(true)
+  })
+  it('never joins a copy or a third monitor to the pair', () => {
+    const l = duplicateMonitor(catalog, pair(), 1).layout
+    expect(get(l, 3).arm).not.toHaveProperty('with')
+    const n = shareArm(catalog, l, 1, 3).layout
+    expect(get(n, 1).arm!.with).toBe(3)
+    expect(get(n, 2).arm).not.toHaveProperty('with')
+    expect(sound(n)).toBe(true)
+  })
+  it('stays sound and survives links through random changes', () => {
+    let seed = 11
+    const random = (lo: number, hi: number) => { seed = (seed * 16807) % 2147483647; return lo + (seed / 2147483647) * (hi - lo) }
+    let l = duplicateMonitor(catalog, pair(QHD, 'samsung-odyssey-neo-g9-g95nc'), 1).layout
+    for (let i = 0; i < 800; i++) {
+      const uid = 1 + Math.floor(random(0, 3)), other = 1 + Math.floor(random(0, 3))
+      l = [
+        () => moveMonitor(catalog, l, uid, { x: random(-1500, 1500), y: random(0, 1200) }), () => moveMonitor(catalog, l, uid, { z: random(-600, 600) }),
+        () => setAngle(catalog, l, uid, random(-90, 90)), () => setArm(catalog, l, uid, { length: random(200, 800) }),
+        () => setArm(catalog, l, uid, { clampX: random(-1200, 1200) }), () => setDesk(catalog, l, { width: random(800, 2400), depth: random(500, 1000) }),
+        () => shareArm(catalog, l, uid, other).layout, () => shareArm(catalog, l, uid, null).layout,
+        () => setMode(catalog, l, uid, (['stand', 'arm', 'arm', 'mount'] as const)[Math.floor(random(0, 4))]).layout, () => rotateMonitor(catalog, l, uid).layout,
+      ][Math.floor(random(0, 10))]()
+      expect(sound(l), `step ${i}`).toBe(true)
+      expect(decodeLayout(catalog, encodeLayout(l))).toMatchObject({ ok: true, changed: false, layout: l })
+    }
+  })
+  it('reads partners from links only when both sides agree', () => {
+    const text = encodeLayout(pair())
+    expect(text).toMatch(/\.a\d+x\d+w2\..*\.a\d+x\d+w1\./)
+    for (const [from, to] of [['w1.', '.'], ['w1.', 'w2.'], ['w1.', 'w9.'], ['w2.', 'w1.']]) {
+      const r = decodeLayout(catalog, text.replace(from, to))
+      expect(r).toMatchObject({ ok: true, changed: true })
+      if (r.ok) expect(r.layout.monitors.every((m) => m.arm!.with === undefined)).toBe(true)
+    }
+    // A skipped monitor doesn't shift the others.
+    const [v, desk, a, b] = text.split('_')
+    const r = decodeLayout(catalog, [v, desk, 'no-such-monitor.s.0.0.0.0.0.0.color', a.replace('w2', 'w3'), b.replace('w1', 'w2')].join('_'))
+    if (r.ok) expect(r.layout.monitors.map((m) => m.arm!.with)).toEqual([2, 1])
+    else expect.unreachable()
   })
 })

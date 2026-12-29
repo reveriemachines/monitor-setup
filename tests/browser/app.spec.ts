@@ -454,3 +454,65 @@ test('changes the desk top, with undo and links', async ({ page }) => {
   await page.waitForFunction(() => (window as any).__app)
   expect(await top()).toBe('marble')
 })
+
+test('holds a monitor on a desk arm, with drags, sliders, undo and links', async ({ page }) => {
+  await open(page)
+  await run(page, `store.add('dell-u2723qe')`)
+  const first = async () => (await monitors(page))[0]
+  await expect(page.locator('.side')).toContainText('9.9 lb without stand, 14.6 lb with stand')
+  await page.getByRole('button', { name: 'Arm', exact: true }).click()
+  expect((await first()).arm).toEqual({ length: 500, clampX: 0 })
+  const arms = () => page.evaluate(() => (window as any).__app.view.arms.size)
+  expect(await arms()).toBe(1)
+
+  // A long drag stops where the arm ends, as one undo step.
+  const start = await first()
+  await drag(page, await at(page, 1), 500, 0)
+  const end = await first()
+  expect(end.x).toBeGreaterThan(300)
+  expect(end.x).toBeLessThan(520)
+  await page.getByRole('button', { name: 'Undo' }).click()
+  expect(await first()).toEqual(start)
+
+  await page.getByRole('slider', { name: 'Arm length' }).press('End')
+  await page.getByRole('slider', { name: 'Clamp position' }).press('PageUp')
+  expect((await first()).arm).toEqual({ length: 700, clampX: 10 })
+  await page.waitForFunction(() => location.hash.includes('.a700x10.'))
+  await page.reload()
+  await page.waitForFunction(() => (window as any).__app)
+  expect((await first()).arm).toEqual({ length: 700, clampX: 10 })
+
+  await run(page, `store.select(1)`)
+  await page.getByRole('button', { name: 'Mount', exact: true }).click()
+  expect(await first()).not.toHaveProperty('arm')
+  expect(await arms()).toBe(0)
+})
+
+test('shares one desk arm between two monitors', async ({ page }) => {
+  await open(page)
+  await run(page, `store.add('dell-u2723qe'); store.add('dell-u2723qe'); store.select(1)`)
+  await page.getByRole('button', { name: 'Arm', exact: true }).click()
+  const before = await monitors(page)
+  const share = page.getByLabel('Share arm with')
+  await share.selectOption({ label: '2. Dell UltraSharp U2723QE' })
+  const partners = async () => (await monitors(page)).map((m) => m.arm?.with)
+  expect(await partners()).toEqual([2, 1])
+  /** Only one of the two draws the post and clamp. */
+  const posts = () => page.evaluate(() => [...(window as any).__app.view.arms.values()].filter((a: any) => a.base.visible).length)
+  await expect.poll(posts, { timeout: SOON }).toBe(1)
+  await page.getByRole('button', { name: 'Undo' }).click()
+  expect(await monitors(page)).toEqual(before)
+  await page.getByRole('button', { name: 'Redo' }).click()
+
+  await page.waitForFunction(() => /w2\..*w1\./.test(location.hash))
+  await page.reload()
+  await page.waitForFunction(() => (window as any).__app)
+  expect(await partners()).toEqual([2, 1])
+
+  await run(page, `store.select(2)`)
+  await expect(share).toHaveValue('1')
+  await run(page, `store.remove(1)`)
+  expect((await monitors(page))[0].arm).not.toHaveProperty('with')
+  await expect(share).toHaveCount(0)
+  await expect.poll(posts, { timeout: SOON }).toBe(1)
+})

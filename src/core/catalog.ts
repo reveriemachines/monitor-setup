@@ -57,6 +57,16 @@ export function entryProblem(e: unknown): string | null {
     if (v.note !== undefined && (typeof v.note !== 'string' || !v.note)) return 'vesa.note must be text'
     if (!v.patternsMm.length && !v.note) return 'vesa.note must say why no pattern is confirmed'
   }
+  if (!e.placeholder && e.weight === undefined) return "missing field weight: a real monitor needs its maker's weight and the page that states it"
+  if (e.weight !== undefined) {
+    const w = e.weight
+    if (!isObj(w)) return 'weight must be an object'
+    for (const k of ['withoutStandKg', 'withStandKg']) if (w[k] !== null && !(isNum(w[k]) && (w[k] as number) > 0)) return `weight.${k} must be a number above zero, or null`
+    if (w.withoutStandKg !== null && w.withStandKg !== null && (w.withoutStandKg as number) > (w.withStandKg as number)) return 'weight is more without the stand than with it'
+    if (typeof w.source !== 'string' || !/^https:\/\/\S+$/.test(w.source)) return "weight.source must be a link to the maker's page"
+    if (w.note !== undefined && (typeof w.note !== 'string' || !w.note)) return 'weight.note must be text'
+    if (w.withoutStandKg === null && w.withStandKg === null && !w.note) return 'weight.note must say why there is no weight'
+  }
   if (typeof e.bodyColor !== 'string' || !/^#[0-9a-f]{6}$/i.test(e.bodyColor)) return 'bodyColor must look like #1b1b1d'
   if (!Array.isArray(e.resolution) || e.resolution.length !== 2 || !e.resolution.every((n) => Number.isInteger(n) && n > 0))
     return 'resolution must be two positive whole numbers'

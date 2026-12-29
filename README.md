@@ -26,6 +26,7 @@ Pick monitors, arrange them on a to-scale 3D desk, and share the result. It is a
 
 - `public/catalog.json`: the monitor catalog. To add a monitor, add an entry, with a `brand` so the filter finds it. IDs are permanent because share links use them. For a real model, set `placeholder` to `false`, list any unpublished parts in `estimated`, and record the source in `docs/monitor-sources.md`.
   - **VESA rule:** every real monitor needs a `vesa` entry with its mounting pattern and a link to the maker's own page that states it. Never guess it or take it from a shop or review. If the maker doesn't state it, don't add the monitor. The app leaves out real monitors without this entry, and the tests reject links outside the maker's site.
+  - **Weight rule:** every real monitor needs a `weight` entry, with and without the stand, and a link to the maker's own page. Use `null` for a figure the maker doesn't publish. Never guess it.
 - `src/core/`: catalog checks, geometry, placement, snapping, overlap, measurements and links. Plain functions, with no 3D or interface code.
 - `src/state/`: the layout, selection, undo, redo and the address bar.
 - `src/scene/`: the 3D scene, room, camera, dragging, screen content, catalog pictures and image export.
@@ -36,6 +37,10 @@ Pick monitors, arrange them on a to-scale 3D desk, and share the result. It is a
 - **Layout:** the scene fills the window. The catalog, toolbar and side panel float over it. Camera views, "bring into view" and exported images use only the part no panel covers.
 - **Look:** it follows the Brainwave 2 design kit, rewritten in `src/ui/style.css`. None of the kit's code, icons or images are included.
 - **Menus:** Room, Brand and Screen content are the browser's own menus. Browsers that can't style them show their normal list instead.
+
+## Desk arms
+
+Each monitor can sit on its stand, on an arm, or on a plain mount with nothing visible holding it. The arm is generic: it isn't modeled on a product, and the app doesn't check whether a real arm would carry the monitor. It clamps to the back edge of the desk, its post is as tall as needed, and it follows the monitor as it moves. The arm's length and clamp position can be changed, and the monitor stops where the arm ends. Two monitors can share one clamp and post with "Share arm with": each keeps its own arm length and height. Taking either one off the arm, or deleting it, leaves the other on a single arm. The math is in `src/core/arm.ts`.
 
 ## Rooms and pictures
 
@@ -58,6 +63,7 @@ Text search covers brand, name, size, resolution and VESA pattern, such as `vesa
 - The Seated view may look past the orbit limits when monitors sit above eye height. The limits apply again on the next orbit.
 - If two snaps need different depths, the closer one wins.
 - Curved bodies use 24 segments in overlap checks. With 12, the 49-inch curve would be off by more than the 1 mm warning threshold.
+- Desk arms and weights aren't in the requirements. In links, an arm replaces the `s` or `m` of a monitor with `a<length>x<clamp position>`, plus `w<number>` naming the monitor it shares a post with, so older links open unchanged.
 - Dragging a monitor on a stand never changes its height, so height snaps apply to its height slider and to dragging mounted monitors.
 - Arrow keys and typed values move the height past a snap. Only dragging the slider snaps.
 - Every slider's number can be clicked to type an exact value. This replaces UI-1's "no typed number fields". Enter applies it, Escape cancels, and a value past the slider's end stops at that end. Negative means back, left or down, and `8 back` or `30 cm` also work.

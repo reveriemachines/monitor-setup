@@ -3,6 +3,8 @@ import type { TopId } from './tops'
 /** Distances are millimeters (stored to 0.1 mm), angles are whole degrees. */
 export type Orientation = 0 | 90 | 180 | 270
 export type Mode = 'stand' | 'mount'
+/** What the user picks. An arm is a mount with something visible holding it. */
+export type Support = Mode | 'arm'
 export type Side = 'top' | 'right' | 'bottom' | 'left'
 
 export interface Vec3 { x: number; y: number; z: number }
@@ -61,6 +63,15 @@ export interface VesaSpec {
   note?: string
 }
 
+/** Weights as stated by the monitor's maker. Null when the maker doesn't publish one. Never guessed. */
+export interface WeightSpec {
+  withoutStandKg: number | null
+  withStandKg: number | null
+  source: string
+  /** Required when there is no figure at all. */
+  note?: string
+}
+
 export interface MonitorSpec {
   id: string
   name: string
@@ -69,6 +80,8 @@ export interface MonitorSpec {
   placeholder: boolean
   /** Required on real models. Placeholders have none. */
   vesa?: VesaSpec
+  /** Required on real models. Placeholders have none. */
+  weight?: WeightSpec
   /** Parts of a real model whose sizes the maker doesn't publish, in plain words. */
   estimated?: string[]
   diagonalIn: number
@@ -87,11 +100,23 @@ export interface MonitorSpec {
 
 export type Catalog = ReadonlyMap<string, MonitorSpec>
 
+/** A generic desk arm, in whole millimeters. */
+export interface ArmState {
+  /** Reach when stretched out. */
+  readonly length: number
+  /** Where it clamps to the back edge, from the desk's center. */
+  readonly clampX: number
+  /** The monitor on the other arm of the same clamp and post, which points back here and has the same clampX. */
+  readonly with?: number
+}
+
 export interface MonitorState {
   /** Session-only key. Never stored in a link. */
   readonly uid: number
   readonly catalogId: string
   readonly mode: Mode
+  /** Only on mounted monitors. Left out: nothing visible holds the monitor. */
+  readonly arm?: ArmState
   readonly x: number
   readonly y: number
   readonly z: number
