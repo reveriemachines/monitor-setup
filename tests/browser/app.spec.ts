@@ -2,12 +2,25 @@ import { readFileSync } from 'node:fs'
 import { expect, test, type Page } from '@playwright/test'
 
 const QHD = 'generic-27-qhd'
+/** One second, except on GitHub, where drawing in software can freeze the page for longer than that. */
+const SOON = process.env.CI ? 20_000 : 1000
 const monitors = (page: Page) => page.evaluate(() => (window as any).__app.store.get().layout.monitors as any[])
 const run = (page: Page, fn: string) => page.evaluate(`{ const { store, view } = window.__app; ${fn} }`)
 const open = async (page: Page, hash = '') => {
   await page.goto('/' + hash)
   await expect(page.locator('.scene canvas')).toBeVisible()
   await page.waitForFunction(() => (window as any).__app)
+}
+/** Notes every message as it appears, so that a test can't miss one that goes away while the page is busy. */
+const recordMessages = async (page: Page) => {
+  await page.addInitScript(() => {
+    const seen: string[] = (window as any).__messages = []
+    new MutationObserver(() => {
+      const text = document.querySelector('.messages')?.textContent
+      if (text && text !== seen.at(-1)) seen.push(text)
+    }).observe(document, { subtree: true, childList: true, characterData: true })
+  })
+  return () => page.evaluate(() => (window as any).__messages.join(' | ') as string)
 }
 /** Where a monitor's center is on screen. */
 const at = (page: Page, uid: number) => page.evaluate((id) => {
@@ -57,6 +70,7 @@ test('T14 exports 2560 px images, with dimension lines only when they are on', a
 
 test('T15 works with only the keyboard', async ({ page, context }) => {
   await context.grantPermissions(['clipboard-read', 'clipboard-write'])
+  const messages = await recordMessages(page)
   await open(page)
   const tabTo = async (name: string) => {
     for (let i = 0; i < 150; i++) {
@@ -77,7 +91,7 @@ test('T15 works with only the keyboard', async ({ page, context }) => {
   expect(after.x).toBeGreaterThan(before.x)
   await tabTo('Copy link')
   await page.keyboard.press('Enter')
-  await expect(page.getByText('Link copied.')).toBeVisible()
+  await expect.poll(messages).toContain('Link copied.')
   const link = await page.evaluate(() => navigator.clipboard.readText())
   expect(link).toContain('#v1_1600.750_generic-27-qhd')
   await page.goto('about:blank')
@@ -172,9 +186,9 @@ test('keeps the layout after a refresh, without adding history', async ({ page }
   await open(page)
   const history = await page.evaluate(() => window.history.length)
   await run(page, `store.add('${QHD}'); store.setContent('code'); store.setDesk({ width: 1800 })`)
-  await expect.poll(() => page.url(), { timeout: 1000 }).toContain('.code')
+  await expect.poll(() => page.url(), { timeout: SOON }).toContain('.code')
   await run(page, 'store.move(1, { x: 123.4 })')
-  await expect.poll(() => page.url(), { timeout: 1000 }).toContain('.1234.')
+  await expect.poll(() => page.url(), { timeout: SOON }).toContain('.1234.')
   expect(await page.evaluate(() => window.history.length)).toBe(history)
   const before = await monitors(page)
   await page.reload()
@@ -184,15 +198,16 @@ test('keeps the layout after a refresh, without adding history', async ({ page }
 
 test('keeps a problem link until something changes', async ({ page }) => {
   const hash = `#v1_1600.750_nope.s.0.0.0.0.0.0.off_${QHD}.s.0.2824.-1350.0.0.0.off`
+  const messages = await recordMessages(page)
   await open(page, hash)
-  await expect(page.getByText("1 monitor isn't in the catalog and was skipped.")).toBeVisible()
+  await expect.poll(messages).toContain("1 monitor isn't in the catalog and was skipped.")
   await page.waitForTimeout(800)
   expect(page.url()).toContain(hash)
   await run(page, 'store.move(1, { x: 50 })')
   await expect.poll(() => page.url()).not.toContain('nope')
   // Pasting another link into the same tab opens it, even a broken one.
   await page.evaluate(() => { window.location.hash = '#v9_x' })
-  await expect(page.getByText(/couldn't be opened/)).toBeVisible()
+  await expect.poll(messages).toContain("couldn't be opened")
   expect(await monitors(page)).toHaveLength(0)
   expect(page.url()).toContain('#v9_x')
 })
@@ -240,7 +255,7 @@ test('shows a picture for every monitor, drawn as the list scrolls', async ({ pa
 test('changes the room without touching the layout, and remembers it', async ({ page }) => {
   await open(page)
   await run(page, `store.add('${QHD}')`)
-  await page.waitForTimeout(700)
+  await expect.poll(() => page.url()).toContain(QHD)
   const url = page.url(), before = await monitors(page)
   const room = page.getByRole('combobox', { name: 'Room' })
   await expect(room).toHaveValue('window')
@@ -289,11 +304,9 @@ test('stops drawing when idle and stays on its own domain', async ({ page }) => 
   page.on('request', (r) => { if (!/^(http:\/\/localhost:5198|data:|blob:)/.test(r.url())) outside.push(r.url()) })
   await open(page)
   await run(page, `store.add('${QHD}')`)
-  await page.waitForTimeout(500)
   const frames = () => page.evaluate(() => (window as any).__app.view.frames)
-  const n = await frames()
-  await page.waitForTimeout(500)
-  expect(await frames()).toBe(n)
+  // No new frame for half a second. If drawing never stopped, this would never pass.
+  await expect.poll(async () => { const n = await frames(); await page.waitForTimeout(500); return (await frames()) - n }).toBe(0)
   expect(outside).toEqual([])
 })
 
@@ -343,8 +356,7 @@ test('the View menu works with the keyboard and closes with Escape', async ({ pa
   await expect(top).toBeFocused()
   await page.keyboard.press('Enter')
   await expect(top).toBeHidden()
-  await page.waitForTimeout(500)
-  expect(await page.evaluate(() => (window as any).__app.view.elevation())).toBeGreaterThan(80)
+  await expect.poll(() => page.evaluate(() => (window as any).__app.view.elevation())).toBeGreaterThan(80)
 })
 
 test('camera views keep the desk clear of the panels', async ({ page }) => {
