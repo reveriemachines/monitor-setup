@@ -93,8 +93,14 @@ export function App({ store, link }: { store: Store; link: ShareLink }) {
 
   useEffect(() => {
     if (!message) return
-    const t = setTimeout(() => store.dismissMessage(message.key), Math.max(5000, message.text.length * 90))
-    return () => clearTimeout(t)
+    // Counts from the second frame, when the message has been drawn. A slow first drawing would use up its time.
+    let timer = 0
+    let frame = requestAnimationFrame(() => {
+      frame = requestAnimationFrame(() => {
+        timer = window.setTimeout(() => store.dismissMessage(message.key), Math.max(5000, message.text.length * 90))
+      })
+    })
+    return () => { cancelAnimationFrame(frame); clearTimeout(timer) }
   }, [store, message])
 
   const copyLink = async () => {
