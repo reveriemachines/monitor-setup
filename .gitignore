@@ -1,0 +1,38 @@
+# Dependencies
+node_modules/
+
+# Build output and caches
+dist/
+dist-ssr/
+.vite/
+*.tsbuildinfo
+.eslintcache
+
+# Test output
+coverage/
+test-results/
+playwright-report/
+blob-report/
+
+# Logs
+logs/
+*.log
+
+# Secrets and local settings
+.env
+.env.*
+!.env.example
+*.local
+*.pem
+*.key
+.claude/settings.local.json
+.claude/worktrees/
+
+# Operating systems and editors
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/*
+!.vscode/extensions.json
+*.swp
+*~

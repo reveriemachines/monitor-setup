@@ -1,0 +1,38 @@
+import { findMonitor } from '../core/geometry'
+import type { Store } from '../state/store'
+
+/** Handles a key press. `inScene` is true when the scene, or nothing in particular, has focus. Returns true if used. */
+export function handleShortcut(store: Store, e: KeyboardEvent, inScene: boolean): boolean {
+  const key = e.key.length === 1 ? e.key.toLowerCase() : e.key
+  const command = e.metaKey || e.ctrlKey
+  if (command && !e.altKey && key === 'z') {
+    if (e.shiftKey) store.redo()
+    else store.undo()
+    return true
+  }
+  if (!inScene || e.altKey || store.inGesture) return false
+  const { layout, selected } = store.get()
+  const m = selected === null ? undefined : findMonitor(layout, selected)
+  if (!m) return false
+  if (command) {
+    if (key !== 'd') return false
+    store.duplicate(m.uid)
+    return true
+  }
+  const by = e.shiftKey ? 1 : 10
+  // Physical keys, so [ and ] keep working with Shift and on other keyboard layouts.
+  const turn = e.code === 'BracketLeft' || key === '[' ? -1 : e.code === 'BracketRight' || key === ']' ? 1 : 0
+  if (turn) { store.setAngle(m.uid, m.angle + turn); return true }
+  switch (key) {
+    case 'ArrowLeft': store.move(m.uid, { x: m.x - by }); return true
+    case 'ArrowRight': store.move(m.uid, { x: m.x + by }); return true
+    case 'ArrowUp': store.move(m.uid, { y: m.y + by }); return true
+    case 'ArrowDown': store.move(m.uid, { y: m.y - by }); return true
+    case 'w': store.move(m.uid, { z: m.z - by }); return true
+    case 's': store.move(m.uid, { z: m.z + by }); return true
+    case 'r': store.rotate(m.uid); return true
+    case 'Delete': case 'Backspace': store.remove(m.uid); return true
+    case 'Escape': store.select(null); return true
+  }
+  return false
+}
