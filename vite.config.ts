@@ -5,6 +5,7 @@ import { defineConfig } from 'vitest/config'
 export default defineConfig({
   base: './',
   plugins: [react()],
+  define: { __ON_VERCEL__: JSON.stringify(!!process.env.VERCEL) },
   test: { include: ['tests/*.test.ts'] },
   build: { chunkSizeWarningLimit: 1200 },
 })

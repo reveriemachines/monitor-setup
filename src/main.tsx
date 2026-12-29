@@ -1,3 +1,4 @@
+import { Analytics } from '@vercel/analytics/react'
 import { useEffect, useState } from 'react'
 import { createRoot } from 'react-dom/client'
 import { loadCatalog } from './core/catalog'
@@ -5,6 +6,12 @@ import { ShareLink } from './state/share'
 import { Store } from './state/store'
 import { App } from './ui/App'
 import './ui/style.css'
+
+/** Set in vite.config.ts. True only for builds made on Vercel, the only host that serves the analytics script. */
+declare const __ON_VERCEL__: boolean
+
+/** The part of the address after # is the visitor's layout, so it is never sent. */
+const withoutLayout = <T extends { url: string }>(event: T): T => ({ ...event, url: event.url.split('#')[0] })
 
 type Load = { status: 'loading' } | { status: 'failed' } | { status: 'ready'; store: Store; link: ShareLink }
 
@@ -38,4 +45,9 @@ function Root() {
   )
 }
 
-createRoot(document.getElementById('root')!).render(<Root />)
+createRoot(document.getElementById('root')!).render(
+  <>
+    <Root />
+    {__ON_VERCEL__ && <Analytics beforeSend={withoutLayout} />}
+  </>,
+)

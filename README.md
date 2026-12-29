@@ -63,6 +63,7 @@ Text search covers brand, name, size, resolution and VESA pattern, such as `vesa
 - The Seated view may look past the orbit limits when monitors sit above eye height. The limits apply again on the next orbit.
 - If two snaps need different depths, the closer one wins.
 - Curved bodies use 24 segments in overlap checks. With 12, the 49-inch curve would be off by more than the 1 mm warning threshold.
+- The requirements rule out analytics. The owner later chose Vercel Web Analytics for the Vercel site. It counts page views, never sends the layout in the address, and is left out of every other build.
 - Desk arms and weights aren't in the requirements. In links, an arm replaces the `s` or `m` of a monitor with `a<length>x<clamp position>`, plus `w<number>` naming the monitor it shares a post with, so older links open unchanged.
 - Dragging a monitor on a stand never changes its height, so height snaps apply to its height slider and to dragging mounted monitors.
 - Arrow keys and typed values move the height past a snap. Only dragging the slider snaps.
