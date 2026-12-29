@@ -234,6 +234,15 @@ describe('placement', () => {
 })
 
 describe('snapping', () => {
+  it('stacks angled screens in the same plane after aligning centers', () => {
+    for (const angle of [-45, 45]) {
+      let l = patch(build(QHD, QHD), 1, { mode: 'mount', angle, y: 300, z: 0 })
+      l = patch(l, 2, { mode: 'mount', angle, x: 8, y: 655, z: angle > 0 ? -8 : 8 })
+      const r = snapMonitor(catalog, l, 2, { x: true, y: true }, near)
+      expect(r.guides.map(g => g.label)).toEqual(['Centers aligned', 'Stacked on top'])
+      expect(get(r.layout, 2)).toMatchObject({ x: 0, y: 655.2, z: 0 })
+    }
+  })
   it('needs both 40 mm and 10 pixels', () => {
     const l = moveMonitor(catalog, build(QHD), 1, { x: 30 })
     expect(get(snapMonitor(catalog, l, 1, { x: true, y: false }, () => 5).layout, 1).x).toBe(0)
@@ -366,6 +375,15 @@ describe('desk arm', () => {
     }
     expect(get(setArm(catalog, l, 1, { length: 5000 }), 1).arm!.length).toBe(ARM.max)
   })
+  it('keeps the monitor fixed on both sides of the minimum arm reach', () => {
+    const l = moveMonitor(catalog, armed(), 1, { x: 100, z: -223 })
+    for (const clampX of [100, 200]) {
+      const next = setArm(catalog, l, 1, { clampX })
+      expect(get(next, 1)).toMatchObject({ x: 100, z: -223, y: get(l, 1).y })
+      expect(held(next)).toBe(true)
+      if (clampX === 200) expect(get(next, 1).arm!.clampX).toBe(200)
+    }
+  })
   it('goes away with a stand or plain mount, and is copied with its monitor', () => {
     const l = armed()
     expect(get(setMode(catalog, l, 1, 'mount').layout, 1)).not.toHaveProperty('arm')
@@ -427,6 +445,14 @@ describe('shared desk arm', () => {
     const up = moveMonitor(catalog, l, 1, { y: 700 })
     expect(get(up, 1).y).toBe(700)
     expect(get(up, 2)).toEqual(get(l, 2))
+  })
+  it('respects the partner’s minimum reach when moving a shared clamp', () => {
+    const l = moveMonitor(catalog, pair(), 2, { x: 410, z: -223 })
+    const next = setArm(catalog, l, 1, { clampX: 410 })
+    expect(sound(next)).toBe(true)
+    for (const m of l.monitors) {
+      expect(get(next, m.uid)).toMatchObject({ x: m.x, y: m.y, z: m.z, arm: { clampX: 350 } })
+    }
   })
   it('leaves a single arm when either monitor goes', () => {
     const l = pair(), clampX = get(l, 1).arm!.clampX

@@ -516,3 +516,80 @@ test('shares one desk arm between two monitors', async ({ page }) => {
   await expect(share).toHaveCount(0)
   await expect.poll(posts, { timeout: SOON }).toBe(1)
 })
+
+test('Back and Forward restore written layouts and the empty address', async ({ page }) => {
+  await open(page)
+  await run(page, "location.hash = 'v1_1200.600'")
+  const width = () => page.evaluate(() => (window as any).__app.store.get().layout.desk.width)
+  await expect.poll(width).toBe(1200)
+  await run(page, `store.add('${QHD}')`)
+  await expect.poll(() => page.url()).toContain(QHD)
+  const saved = await monitors(page)
+  await run(page, "location.hash = 'v1_1800.750'")
+  await expect.poll(width).toBe(1800)
+  await page.goBack()
+  await expect.poll(() => monitors(page)).toEqual(saved)
+  await page.goBack()
+  await expect.poll(width).toBe(1600)
+  expect(await monitors(page)).toHaveLength(0)
+  await page.goForward()
+  await expect.poll(() => monitors(page)).toEqual(saved)
+})
+
+test('returning a slider to its start releases shortcuts and adds no undo step', async ({ page }) => {
+  await open(page)
+  await run(page, `store.add('${QHD}'); store.move(1, { z: 0 })`)
+  const slider = page.getByRole('slider', { name: 'Front to back' })
+  await slider.scrollIntoViewIfNeeded()
+  const box = (await slider.boundingBox())!
+  const x = box.x + box.width / 2, y = box.y + box.height / 2
+  await page.mouse.move(x, y)
+  await page.mouse.down()
+  await page.mouse.move(x + 30, y)
+  expect((await monitors(page))[0].z).toBeGreaterThan(0)
+  await page.mouse.move(x, y)
+  await page.mouse.up()
+  expect((await monitors(page))[0].z).toBe(0)
+  await page.keyboard.press('w')
+  expect((await monitors(page))[0].z).toBe(-10)
+  await run(page, 'store.undo(); store.undo()')
+  expect((await monitors(page))[0].z).toBe(-135)
+})
+
+test('revealing a distant overlap keeps both monitors in view after animation', async ({ page }) => {
+  await open(page)
+  await run(page, `
+    for (const uid of [1, 2]) {
+      store.add('${QHD}')
+      store.setMode(uid, 'mount')
+      store.move(uid, { x: 1700 + uid * 100, y: 1500, z: -135 })
+    }
+    store.select(null)
+  `)
+  await page.getByRole('button', { name: /QHD .* overlap\./ }).click()
+  await page.waitForFunction(() => !(window as any).__app.view.tween)
+  expect(await page.evaluate(() => {
+    const { view } = (window as any).__app
+    return [1, 2].every(id => view.shows(view.monitors.get(id).group.position, 1))
+  })).toBe(true)
+})
+
+test('manual panning still stops before losing the desk after a preset', async ({ page }) => {
+  await open(page)
+  await run(page, "view.setView('Front', false); view.nudge({ panX: 40 })")
+  const targetX = () => page.evaluate(() => (window as any).__app.view.controls.target.x)
+  const before = await targetX()
+  expect(before).toBeGreaterThan(0)
+  await run(page, 'view.nudge({ panX: 5000 })')
+  expect(await targetX()).toBeCloseTo(before)
+})
+
+test('Seated keeps eye height when looking up with reduced motion', async ({ page }) => {
+  await page.emulateMedia({ reducedMotion: 'reduce' })
+  await open(page)
+  await run(page, `store.add('${QHD}'); store.setMode(1, 'mount'); store.move(1, { y: 1500 })
+    view.setView('Perspective'); view.setView('Seated')`)
+  const camera = await page.evaluate(() => (window as any).__app.view.camera.position.toArray())
+  expect(camera[1]).toBeCloseTo(450)
+  expect(camera[2]).toBeCloseTo(525)
+})

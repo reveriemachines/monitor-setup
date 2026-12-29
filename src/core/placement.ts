@@ -261,14 +261,24 @@ export function setArm(catalog: Catalog, layout: Layout, uid: number, change: { 
   const m = findMonitor(layout, uid)
   if (!m?.arm) return layout
   const limits = armLimits(catalog, layout, m as MonitorState & { arm: ArmState })
-  const arm: ArmState = {
-    ...m.arm,
-    length: clamp(Math.round(change.length ?? m.arm.length), limits.shortest, ARM.max),
-    clampX: clamp(Math.round(change.clampX ?? m.arm.clampX), limits.clamp.min, limits.clamp.max) + 0,
+  const other = partnerOf(layout, m)
+  const length = clamp(Math.round(change.length ?? m.arm.length), limits.shortest, ARM.max)
+  const { min, max } = limits.clamp
+  const requested = clamp(Math.round(change.clampX ?? m.arm.clampX), min, max) + 0
+  // Minimum reach can leave a gap on either arm. Find the closest valid whole
+  // millimeter, preferring the current side of the post on a tie.
+  const valid = (x: number) => x >= min && x <= max &&
+    armReaches(specOf(catalog, m), m, { length, clampX: x }, layout.desk) &&
+    (!other?.arm || armReaches(specOf(catalog, other), other, { ...other.arm, clampX: x }, layout.desk))
+  const direction = Math.sign(m.arm.clampX - requested)
+  let clampX = m.arm.clampX
+  for (let d = 0; d < Math.abs(m.arm.clampX - requested); d++) {
+    if (valid(requested + direction * d)) { clampX = requested + direction * d; break }
+    if (valid(requested - direction * d)) { clampX = requested - direction * d; break }
   }
-  if (arm.length === m.arm.length && arm.clampX === m.arm.clampX) return layout
-  const next = settle(catalog, layout, { ...m, arm }), other = partnerOf(layout, m)
-  return other?.arm ? settle(catalog, next, { ...other, arm: { ...other.arm, clampX: arm.clampX } }) : next
+  if (length === m.arm.length && clampX === m.arm.clampX) return layout
+  const next = replaceMonitor(layout, { ...m, arm: { ...m.arm, length, clampX } })
+  return other?.arm ? replaceMonitor(next, { ...other, arm: { ...other.arm, clampX } }) : next
 }
 
 export function setMode(catalog: Catalog, layout: Layout, uid: number, support: Support): Change {

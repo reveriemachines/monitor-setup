@@ -10,14 +10,13 @@ const WRITE_DELAY = 500
  * address bar until the user changes something.
  */
 export class ShareLink {
-  private written: string | null = null
   private timer = 0
   /** The layout the address bar stands for. */
   private layout: Layout
 
   constructor(private store: Store) {
     this.layout = store.get().layout
-    this.open()
+    if (window.location.hash) this.open()
     window.addEventListener('hashchange', () => this.open())
     window.addEventListener('pagehide', () => this.flush())
     store.subscribe(() => {
@@ -29,11 +28,11 @@ export class ShareLink {
 
   private open() {
     const hash = window.location.hash
-    if (hash.length < 2 || hash === this.written) return
-    const r = decodeLayout(this.store.catalog, hash)
-    if (r.ok) this.store.load(r.layout)
-    else this.store.load(emptyLayout())
-    this.layout = this.store.get().layout
+    // replaceState doesn't emit hashchange. Even a previously written hash is navigation.
+    const r = hash ? decodeLayout(this.store.catalog, hash) : null
+    this.layout = r?.ok ? r.layout : emptyLayout()
+    this.store.load(this.layout)
+    if (!r) return
     const text = r.ok ? r.notes.join(' ') : r.reason
     if (text) this.store.say(text)
   }
@@ -47,7 +46,6 @@ export class ShareLink {
     const hash = `#${encodeLayout(layout)}`
     try {
       window.history.replaceState(null, '', hash)
-      this.written = hash
       this.layout = layout
     } catch {
       // Browsers limit how often the address can change. Try again shortly.

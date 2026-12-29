@@ -16,6 +16,7 @@ interface Candidate {
   distance: number
   to: Partial<Vec3>
   guide: Guide
+  stackDepth?: (x: number) => number
 }
 
 /** Top and bottom of the active area in world height, as if tilt were 0. */
@@ -49,13 +50,13 @@ export function snapMonitor(
   const horizontal: Candidate[] = []
   const vertical: Candidate[] = []
 
-  const offer = (list: Candidate[], rank: number, to: Partial<Vec3>, guide: Guide) => {
+  const offer = (list: Candidate[], rank: number, to: Partial<Vec3>, guide: Guide, stackDepth?: Candidate['stackDepth']) => {
     const target = { x: to.x ?? m.x, y: to.y ?? m.y, z: to.z ?? m.z }
     if (Math.abs(target.x) > MAX_X || Math.abs(target.z) > MAX_Z) return
     if (to.y !== undefined && (target.y < range.min - 0.05 || target.y > range.max + 0.05)) return
     if (!inReach({ ...m, ...target })) return
     const distance = Math.hypot(target.x - m.x, target.y - m.y, target.z - m.z)
-    if (distance <= SNAP_MM && toPx(m, target) <= SNAP_PX) list.push({ rank, distance, to, guide })
+    if (distance <= SNAP_MM && toPx(m, target) <= SNAP_PX) list.push({ rank, distance, to, guide, stackDepth })
   }
 
   if (axes.x) {
@@ -86,14 +87,14 @@ export function snapMonitor(
         // Bring the dragged front face into the other monitor's front plane.
         const a = (o.angle * Math.PI) / 180
         const dz = ov.topZ - v.topZ
-        const z = Math.abs(o.angle) < 89 ? o.z + (dz - (m.x - o.x) * Math.sin(a)) / Math.cos(a) : m.z
+        const stackDepth = (x: number) => Math.abs(o.angle) < 89 ? o.z + (dz - (x - o.x) * Math.sin(a)) / Math.cos(a) : m.z
         for (const above of [true, false]) {
           const y = above ? o.y + ov.halfH + v.halfH : o.y - ov.halfH - v.halfH
           const edgeY = above ? o.y + ov.halfH : o.y - ov.halfH
-          offer(vertical, 1, { y, z }, {
+          offer(vertical, 1, { y, z: stackDepth(m.x) }, {
             label: above ? 'Stacked on top' : 'Stacked below',
             from: { ...sideEdge(os, o, 'left'), y: edgeY }, to: { ...sideEdge(os, o, 'right'), y: edgeY },
-          })
+          }, stackDepth)
         }
       }
       const theirs = activeSpan(os, o)
@@ -110,17 +111,26 @@ export function snapMonitor(
   }
 
   const h = best(horizontal)
-  let v = best(vertical)
+  const v = best(vertical)
   let used = [h, v].filter((c) => c !== null)
-  // Two snaps that need different depths can't both hold. Keep the closer one, and let the other axis fall back
-  // to a target that doesn't set depth.
-  if (h && v && h.to.z !== undefined && v.to.z !== undefined && Math.abs(h.to.z - v.to.z) > 0.1) {
-    if (h.distance <= v.distance) {
-      v = best(vertical.filter((c) => c.to.z === undefined))
-      used = v ? [h, v] : [h]
-    } else {
+  if (h && v?.stackDepth) {
+    // A horizontal snap changes the depth needed to stay in an angled screen's plane.
+    // Recheck limits, reach and snap distance at the final horizontal position.
+    const combine = (side: Candidate): Candidate[] => {
+      const x = round1(side.to.x!), z = v.stackDepth!(x)
+      if (side.to.z !== undefined && Math.abs(side.to.z - z) > 0.1) return []
+      const matches: Candidate[] = []
+      offer(matches, v.rank, { x, y: v.to.y, z }, v.guide)
+      return matches.length ? [side, matches[0]] : []
+    }
+    used = combine(h)
+    if (!used.length && h.distance <= v.distance) {
+      const other = best(vertical.filter((c) => !c.stackDepth))
+      used = other ? [h, other] : [h]
+    } else if (!used.length) {
       const other = best(horizontal.filter((c) => c.to.z === undefined))
-      used = other ? [other, v] : [v]
+      if (other && other !== h) used = combine(other)
+      if (!used.length) used = [v]
     }
   }
   if (!used.length) return { layout, guides: [] }

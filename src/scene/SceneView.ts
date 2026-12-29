@@ -474,6 +474,8 @@ export class SceneView {
   }
 
   private moveCamera(position: THREE.Vector3, target: THREE.Vector3, lens: number, animate: boolean) {
+    // A preset or reveal establishes a new pan boundary, even if it frames only monitors.
+    this.lastGoodView = null
     const from: [THREE.Vector3, THREE.Vector3] = [this.camera.position.clone(), this.controls.target.clone()]
     // Seated may need to look up or sideways past the orbit limits. They apply again on the next orbit.
     const s = new THREE.Spherical().setFromVector3(position.clone().sub(target))

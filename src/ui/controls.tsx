@@ -23,12 +23,30 @@ interface SliderProps {
 export function Slider({ store, label, value, min, max, step = 1, format, unit, onChange, ends }: SliderProps) {
   const id = useId()
   const ref = useRef<HTMLInputElement>(null)
+  const dragging = useRef(false)
   useEffect(() => {
-    // React's onChange fires on every move. The native change event marks the end of a drag.
+    // A range returned to its starting value can finish without a native change event.
     const el = ref.current!
-    const end = () => store.end()
+    const end = () => {
+      if (!dragging.current) return
+      dragging.current = false
+      store.end()
+    }
     el.addEventListener('change', end)
-    return () => el.removeEventListener('change', end)
+    el.addEventListener('lostpointercapture', end)
+    el.addEventListener('blur', end)
+    window.addEventListener('pointerup', end)
+    window.addEventListener('pointercancel', end)
+    window.addEventListener('blur', end)
+    return () => {
+      el.removeEventListener('change', end)
+      el.removeEventListener('lostpointercapture', end)
+      el.removeEventListener('blur', end)
+      window.removeEventListener('pointerup', end)
+      window.removeEventListener('pointercancel', end)
+      window.removeEventListener('blur', end)
+      end()
+    }
   }, [store])
   const fixed = min >= max
   return (
@@ -41,6 +59,7 @@ export function Slider({ store, label, value, min, max, step = 1, format, unit, 
         ref={ref} id={id} type="range" min={min} max={max} step="any" value={value} disabled={fixed}
         aria-valuetext={format(value)}
         onChange={(e) => {
+          dragging.current = true
           store.begin()
           const v = Number(e.target.value)
           onChange(v <= min || v >= max ? v : Math.round(v / step) * step, true)
