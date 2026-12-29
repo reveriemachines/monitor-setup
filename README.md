@@ -24,11 +24,26 @@ Pick monitors, arrange them on a to-scale 3D desk, and share the result. It is a
 
 ## Structure
 
-- `public/catalog.json`: the monitor catalog. To add a monitor, add an entry. IDs are permanent because share links use them.
+- `public/catalog.json`: the monitor catalog. To add a monitor, add an entry, with a `brand` so the filter finds it. IDs are permanent because share links use them. For a real model, set `placeholder` to `false`, list any unpublished parts in `estimated`, and record the source in `docs/monitor-sources.md`.
 - `src/core/`: catalog checks, geometry, placement, snapping, overlap, measurements and links. Plain functions, with no 3D or interface code.
 - `src/state/`: the layout, selection, undo, redo and the address bar.
-- `src/scene/`: the 3D scene, camera, dragging, screen content and image export.
+- `src/scene/`: the 3D scene, room, camera, dragging, screen content, catalog pictures and image export.
 - `src/ui/`: panels, toolbar and shortcuts.
+
+## Interface
+
+- **Layout:** the scene fills the window. The catalog, toolbar and side panel float over it. Camera views, "bring into view" and exported images use only the part no panel covers.
+- **Look:** it follows the Brainwave 2 design kit, rewritten in `src/ui/style.css`. None of the kit's code, icons or images are included.
+- **Menus:** Room, Brand and Screen content are the browser's own menus. Browsers that can't style them show their normal list instead.
+
+## Rooms and pictures
+
+- **Rooms:** the desk stands in one of three backdrops: white walls with a window on the left, light concrete walls, or a wood slat wall. All have wood floors. Each is 5.4 × 4.6 m with a 2.8 m ceiling. A room appears in exported images but isn't part of the layout, so links and undo leave it out. The browser remembers the last one used.
+- **Catalog pictures:** each is drawn in the browser from the monitor's own 3D model, so a new catalog entry gets one automatically. Makers' photos are copyrighted and aren't included.
+
+## Finding a monitor
+
+Text search covers brand, name, size and resolution. The filters below it narrow the list by brand, diagonal, screen width and screen height. Width and height are the visible screen, not the outer case, and use the unit chosen in the toolbar. Diagonals also match their rounded size, so 27 finds 26.5-inch screens.
 
 ## Hosting on GitHub Pages
 
@@ -36,12 +51,15 @@ Pick monitors, arrange them on a to-scale 3D desk, and share the result. It is a
 
 ## Where the requirements left a choice
 
+- Bodies have a thin edge and a raised back instead of one thick block. This changes test T4: its overall width is 1,686.2 mm instead of 1,721.2 mm, because the back corners no longer stick out as far. An optional `back` entry in the catalog sets a model's real shape.
 - A 180° monitor switched to its stand goes to 0°, because 90° and 270° are equally near.
 - The Seated view may look past the orbit limits when monitors sit above eye height. The limits apply again on the next orbit.
 - If two snaps need different depths, the closer one wins.
 - Curved bodies use 24 segments in overlap checks. With 12, the 49-inch curve would be off by more than the 1 mm warning threshold.
 - Dragging a monitor on a stand never changes its height, so height snaps apply to its height slider and to dragging mounted monitors.
-- Arrow keys move the height slider past a snap. Only dragging the slider snaps.
+- Arrow keys and typed values move the height past a snap. Only dragging the slider snaps.
+- Every slider's number can be clicked to type an exact value. This replaces UI-1's "no typed number fields". Enter applies it, Escape cancels, and a value past the slider's end stops at that end. Negative means back, left or down, and `8 back` or `30 cm` also work.
+- Desk size is kept to the millimeter, so typed sizes stay exact. Its sliders still move in 10 mm steps (SCENE-1).
 - The Seated view uses a wider lens than the other views.
 - With nothing selected, the arrow keys turn the camera and Shift with an arrow key pans. Plus and minus zoom at any time.
 - Duplicating keeps the height as well as the other settings.

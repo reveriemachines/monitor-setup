@@ -23,11 +23,12 @@ const wrapped = () => setAngle(catalog, setAngle(catalog, wrap(), 2, -30), 3, 30
 describe('acceptance tests', () => {
   it('T1 loads the starter catalog and leaves out a bad entry', () => {
     expect(loadCatalog(rawCatalog()).problems).toEqual([])
-    expect(loadCatalog(rawCatalog()).catalog.size).toBe(10)
+    expect(loadCatalog(rawCatalog()).catalog.size).toBe(rawCatalog().length)
+    expect(rawCatalog().filter((e) => e.placeholder)).toHaveLength(10)
     const raw = rawCatalog()
     raw[2].outerHeightMm += 10
     const bad = loadCatalog(raw)
-    expect(bad.catalog.size).toBe(9)
+    expect(bad.catalog.size).toBe(raw.length - 1)
     expect(bad.problems).toHaveLength(1)
     expect(bad.problems[0].id).toBe(QHD)
     expect(bad.problems[0].reason).toContain('outerHeightMm')
@@ -36,8 +37,10 @@ describe('acceptance tests', () => {
   it('T2 draws every monitor at its outer dimensions', () => {
     for (const spec of catalog.values()) {
       const b = bodyBounds(spec, { x: 0, y: 0, z: 0, angle: 0, tilt: 0, orientation: 0 })
-      close(b.maxX - b.minX, spec.outerWidthMm)
-      close(b.maxY - b.minY, spec.outerHeightMm)
+      // Makers round their published sizes, so real models may be up to 1 mm off.
+      const tolerance = spec.placeholder ? 0.2 : 1
+      expect(Math.abs(b.maxX - b.minX - spec.outerWidthMm), spec.id).toBeLessThanOrEqual(tolerance)
+      expect(Math.abs(b.maxY - b.minY - spec.outerHeightMm), spec.id).toBeLessThanOrEqual(tolerance)
     }
   })
 
@@ -57,7 +60,11 @@ describe('acceptance tests', () => {
   it('T4 keeps shared edges joined when turning outer monitors inward', () => {
     const l = wrapped()
     const m = measure(catalog, l)
-    close(m.width, 1721.2)
+    // The specification's 1,721.2 mm counts 50 mm deep corners. Bodies now have a 15 mm edge.
+    close(m.width, 1686.2)
+    const blocks = loadCatalog(rawCatalog().map((e) => ({ ...e, back: { edgeMm: e.bodyDepthMm } }))).catalog
+    close(measure(blocks, l).width, 1721.2)
+    expect(findOverlaps(blocks, l)).toEqual([])
     expect(m.gaps).toHaveLength(2)
     m.gaps.forEach((g) => close(g.body, 0))
     expect(findOverlaps(catalog, l)).toEqual([])

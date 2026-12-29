@@ -1,59 +1,49 @@
-import { baseCorners, frontProfile, rotate, specOf, STAND_BASE_HEIGHT, STAND_COLUMN, toWorld } from './geometry'
-import { calculatedSize } from './catalog'
+import { baseCorners, baseParts, rotate, specOf, toWorld } from './geometry'
+import { bodySolids, cross, loft, STAND_BASE_HEIGHT, standColumn, unit, type Solid } from './shape'
 import type { Catalog, Layout, MonitorSpec, MonitorState, Vec3 } from './types'
 
 /** Touching or rounding contact up to this depth isn't overlap. */
 export const OVERLAP_MM = 1
-/** 24 keeps the 49-inch 1000R curve within 0.32 mm. 12 would be off by more than OVERLAP_MM. */
-export const CURVE_SEGMENTS = 24
 
-interface Convex { points: Vec3[]; normals: Vec3[]; edges: Vec3[]; min: Vec3; max: Vec3 }
+interface Box { min: Vec3; max: Vec3 }
+interface Convex extends Solid, Box {}
 
 const dot = (a: Vec3, b: Vec3) => a.x * b.x + a.y * b.y + a.z * b.z
-const cross = (a: Vec3, b: Vec3): Vec3 => ({ x: a.y * b.z - a.z * b.y, y: a.z * b.x - a.x * b.z, z: a.x * b.y - a.y * b.x })
-const unit = (a: Vec3): Vec3 | null => {
-  const l = Math.hypot(a.x, a.y, a.z)
-  return l < 1e-6 ? null : { x: a.x / l, y: a.y / l, z: a.z / l }
-}
 
-function convex(points: Vec3[], edges: Vec3[]): Convex {
-  const e = edges.map((v) => unit(v)!)
-  const normals = [cross(e[0], e[1]), cross(e[1], e[2]), cross(e[2], e[0])].map((v) => unit(v)!)
-  const pick = (f: (...n: number[]) => number): Vec3 =>
-    ({ x: f(...points.map((p) => p.x)), y: f(...points.map((p) => p.y)), z: f(...points.map((p) => p.z)) })
-  return { points, normals, edges: e, min: pick(Math.min), max: pick(Math.max) }
+function boxOf(points: Vec3[]): Box {
+  const min = { x: Infinity, y: Infinity, z: Infinity }, max = { x: -Infinity, y: -Infinity, z: -Infinity }
+  for (const p of points) for (const k of ['x', 'y', 'z'] as const) {
+    if (p[k] < min[k]) min[k] = p[k]
+    if (p[k] > max[k]) max[k] = p[k]
+  }
+  return { min, max }
 }
+const convex = (s: Solid): Convex => ({ ...s, ...boxOf(s.points) })
+const boxesMeet = (a: Box, b: Box) => (['x', 'y', 'z'] as const)
+  .every((k) => Math.min(a.max[k], b.max[k]) - Math.max(a.min[k], b.min[k]) > OVERLAP_MM)
 
-function bodyParts(spec: MonitorSpec, m: MonitorState): Convex[] {
-  const h = calculatedSize(spec).height / 2
-  const profile = frontProfile(spec, CURVE_SEGMENTS)
-  return profile.slice(1).map((b, i) => {
-    const a = profile[i]
-    const points = [a, b].flatMap(({ x, z }) => [-h, h].flatMap((y) => [
-      toWorld({ x, y, z }, m), toWorld({ x, y, z: z - spec.bodyDepthMm }, m),
-    ]))
-    return convex(points, [
-      rotate({ x: b.x - a.x, y: 0, z: b.z - a.z }, m), rotate({ x: 0, y: 1, z: 0 }, m), rotate({ x: 0, y: 0, z: 1 }, m),
-    ])
-  })
-}
+const bodyParts = (spec: MonitorSpec, m: MonitorState): Convex[] => bodySolids(spec).map((s) => convex({
+  points: s.points.map((p) => toWorld(p, m)),
+  normals: s.normals.map((v) => rotate(v, m)),
+  edges: s.edges.map((v) => rotate(v, m)),
+}))
 
 function standParts(spec: MonitorSpec, m: MonitorState): Convex[] {
   if (m.mode !== 'stand' || !spec.stand) return []
-  const turn = { angle: m.angle, tilt: 0, orientation: 0 as const }
-  const edges = [{ x: 1, y: 0, z: 0 }, { x: 0, y: 1, z: 0 }, { x: 0, y: 0, z: 1 }].map((v) => rotate(v, turn))
-  const base = baseCorners(spec, m).flatMap(({ x, z }) => [{ x, y: 0, z }, { x, y: STAND_BASE_HEIGHT, z }])
-  const column = [-0.5, 0.5].flatMap((sx) => [0, 1].flatMap((sz) => [0, m.y].map((y) => {
-    const p = rotate({ x: sx * STAND_COLUMN.width, y: 0, z: -spec.bodyDepthMm - sz * STAND_COLUMN.depth }, turn)
+  const c = standColumn(spec, m), turn = { angle: m.angle, tilt: 0, orientation: 0 as const }
+  const ring = (y: number, z: number) => [[-1, -1], [1, -1], [1, 1], [-1, 1]].map(([sx, sz]) => {
+    const p = rotate({ x: (sx * c.width) / 2, y: 0, z: z + (sz * c.depth) / 2 }, turn)
     return { x: m.x + p.x, y, z: m.z + p.z }
-  })))
-  return [convex(base, edges), convex(column, edges)]
+  })
+  return [
+    ...baseParts(spec, m).map((base) => loft(base.map(({ x, z }) => ({ x, y: 0, z })), base.map(({ x, z }) => ({ x, y: STAND_BASE_HEIGHT, z })))),
+    loft(ring(0, c.footZ), ring(c.height, c.topZ)),
+  ].map(convex)
 }
 
 /** Separating-axis test: true when the shapes intersect by more than OVERLAP_MM on every axis. */
 function intersects(a: Convex, b: Convex): boolean {
-  for (const k of ['x', 'y', 'z'] as const)
-    if (Math.min(a.max[k], b.max[k]) - Math.max(a.min[k], b.min[k]) <= OVERLAP_MM) return false
+  if (!boxesMeet(a, b)) return false
   const separates = (axis: Vec3 | null) => {
     if (!axis) return false
     let a0 = Infinity, a1 = -Infinity, b0 = Infinity, b1 = -Infinity
@@ -75,10 +65,11 @@ export function findOverlaps(catalog: Catalog, layout: Layout): OverlapWarning[]
     const spec = specOf(catalog, m)
     return [...bodyParts(spec, m), ...standParts(spec, m)]
   })
+  const boxes = parts.map((list) => boxOf(list.flatMap((p) => [p.min, p.max])))
   const out: OverlapWarning[] = []
   for (let i = 0; i < parts.length; i++)
     for (let j = i + 1; j < parts.length; j++)
-      if (parts[i].some((p) => parts[j].some((q) => intersects(p, q))))
+      if (boxesMeet(boxes[i], boxes[j]) && parts[i].some((p) => parts[j].some((q) => intersects(p, q))))
         out.push({ kind: 'overlap', a: layout.monitors[i].uid, b: layout.monitors[j].uid })
   return out
 }

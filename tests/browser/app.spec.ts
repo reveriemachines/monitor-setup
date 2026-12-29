@@ -59,7 +59,7 @@ test('T15 works with only the keyboard', async ({ page, context }) => {
   await context.grantPermissions(['clipboard-read', 'clipboard-write'])
   await open(page)
   const tabTo = async (name: string) => {
-    for (let i = 0; i < 60; i++) {
+    for (let i = 0; i < 150; i++) {
       await page.keyboard.press('Tab')
       if (await page.evaluate((n) => (document.activeElement?.getAttribute('aria-label') ?? document.activeElement?.textContent ?? '').startsWith(n), name)) return
     }
@@ -102,6 +102,30 @@ test('T16 searches 100 monitors without delay', async ({ page }) => {
   })
   await expect(page.locator('.catalog li')).toHaveCount(1)
   expect(ms).toBeLessThan(150)
+})
+
+test('filters the catalog by brand, diagonal and screen size', async ({ page }) => {
+  await open(page)
+  const rows = page.locator('.catalog li')
+  const all = await rows.count()
+  await run(page, `store.setUnit('cm')`)
+  await page.getByLabel('Brand').selectOption('Dell')
+  await expect(rows.first()).toContainText('Dell')
+  await page.getByLabel('Diagonal from, in').fill('32')
+  await page.getByLabel('Screen width from, cm').fill('75')
+  await page.getByLabel('Screen height to, cm').fill('33.8')
+  await expect(rows).toHaveCount(2) // AW3423DWF and U3425WE
+  // Typed sizes follow the unit switch, and typing never moves a monitor or triggers a shortcut.
+  await run(page, `store.setUnit('in')`)
+  await expect(page.getByLabel('Screen width from, in')).toHaveValue('29.5')
+  await expect(rows).toHaveCount(2)
+  await page.getByLabel('Diagonal to, in').fill('20')
+  await expect(page.getByText('No monitors match.')).toBeVisible()
+  await page.getByRole('button', { name: 'Clear filters' }).click()
+  await expect(rows).toHaveCount(all)
+  // The long list scrolls inside its panel, never the page.
+  expect(await page.evaluate(() => document.documentElement.scrollHeight - innerHeight)).toBe(0)
+  expect(await monitors(page)).toHaveLength(0)
 })
 
 test('T18 dragging never changes depth, and W and S do', async ({ page }) => {
@@ -201,6 +225,40 @@ test('offers a retry when the catalog fails', async ({ page }) => {
   await expect(page.locator('.scene canvas')).toBeVisible()
 })
 
+test('shows a picture for every monitor, drawn as the list scrolls', async ({ page }) => {
+  await open(page)
+  const items = page.locator('.catalog li')
+  const n = await items.count()
+  await expect(items.first().locator('img')).toBeVisible()
+  expect(await page.locator('.catalog img').count()).toBeLessThan(n)
+  for (let i = 0; i < n; i++) {
+    await items.nth(i).scrollIntoViewIfNeeded()
+    await expect(items.nth(i).locator('img')).toHaveAttribute('src', /^data:image\/png/)
+  }
+})
+
+test('changes the room without touching the layout, and remembers it', async ({ page }) => {
+  await open(page)
+  await run(page, `store.add('${QHD}')`)
+  await page.waitForTimeout(700)
+  const url = page.url(), before = await monitors(page)
+  const room = page.getByRole('combobox', { name: 'Room' })
+  await expect(room).toHaveValue('window')
+  const sizes: string[] = []
+  for (const id of ['concrete', 'slats']) {
+    await room.selectOption(id)
+    expect(await page.evaluate(() => (window as any).__app.view.room.id)).toBe(id)
+    sizes.push(await page.evaluate(() => (window as any).__app.view.room.group.children.slice(0, 5).map((m: any) => m.position.toArray().join()).join('|')))
+  }
+  expect(sizes[0]).toBe(sizes[1])
+  expect(await monitors(page)).toEqual(before)
+  await page.waitForTimeout(700)
+  expect(page.url()).toBe(url)
+  await page.reload()
+  await page.waitForFunction(() => (window as any).__app)
+  await expect(room).toHaveValue('slats')
+})
+
 test('says so when 3D graphics are unavailable', async ({ page }) => {
   await page.addInitScript(() => {
     const original = HTMLCanvasElement.prototype.getContext
@@ -237,4 +295,134 @@ test('stops drawing when idle and stays on its own domain', async ({ page }) => 
   await page.waitForTimeout(500)
   expect(await frames()).toBe(n)
   expect(outside).toEqual([])
+})
+
+test('movement keys work right after using any control with the mouse', async ({ page }) => {
+  await open(page)
+  const pressW = async () => {
+    const [before] = await monitors(page)
+    await page.keyboard.press('w')
+    const [after] = await monitors(page)
+    expect(after.z).toBeCloseTo(before.z - 10, 5)
+    expect(after.content).toBe(before.content)
+  }
+  await page.getByRole('button', { name: 'Add 27-inch QHD' }).click()
+  await pressW()
+  for (const name of ['Mount', 'Front', 'Snapping', 'Rotate clockwise']) {
+    if (name === 'Front') await page.getByRole('button', { name: 'View', exact: true }).click()
+    await page.getByRole('button', { name, exact: true }).click()
+    await pressW()
+  }
+  const box = (await page.getByRole('slider', { name: 'Angle' }).boundingBox())!
+  await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2)
+  await page.mouse.down()
+  await page.mouse.move(box.x + box.width / 3, box.y + 60, { steps: 4 }) // Let go outside the slider.
+  await page.mouse.up()
+  expect((await monitors(page))[0].angle).toBeLessThan(0)
+  await pressW()
+  // Keyboard users keep their place.
+  await page.getByRole('button', { name: 'Snapping' }).focus()
+  await page.keyboard.press('Enter')
+  await expect(page.getByRole('button', { name: 'Snapping' })).toBeFocused()
+})
+
+test('the View menu works with the keyboard and closes with Escape', async ({ page }) => {
+  await open(page)
+  await run(page, `store.add('${QHD}'); view.setView('Perspective', false)`)
+  const menu = page.getByRole('button', { name: 'View', exact: true }), top = page.getByRole('button', { name: 'Top', exact: true })
+  await menu.focus()
+  await page.keyboard.press('Enter')
+  await expect(top).toBeVisible()
+  await expect(menu).toHaveAttribute('aria-expanded', 'true')
+  await page.keyboard.press('Escape')
+  await expect(top).toBeHidden()
+  await expect(menu).toBeFocused()
+  expect(await page.evaluate(() => (window as any).__app.store.get().selected)).not.toBeNull()
+  await page.keyboard.press('Enter')
+  for (let i = 0; i < 3; i++) await page.keyboard.press('Tab')
+  await expect(top).toBeFocused()
+  await page.keyboard.press('Enter')
+  await expect(top).toBeHidden()
+  await page.waitForTimeout(500)
+  expect(await page.evaluate(() => (window as any).__app.view.elevation())).toBeGreaterThan(80)
+})
+
+test('camera views keep the desk clear of the panels', async ({ page }) => {
+  for (const [width, height] of [[1440, 900], [1100, 760]]) {
+    await page.setViewportSize({ width, height })
+    await open(page)
+    await run(page, `store.add('${QHD}'); store.add('${QHD}')`)
+    for (const preset of ['Perspective', 'Front', 'Top', 'Fit']) {
+      await run(page, `view.setView('${preset}', false)`)
+      const hidden = await page.evaluate(() => {
+        const { view, store } = (window as any).__app
+        const { width: w, depth: d } = store.get().layout.desk
+        const box = document.querySelector('.clear')!.getBoundingClientRect()
+        view.camera.updateMatrixWorld()
+        return [[-w / 2, -d / 2], [w / 2, -d / 2], [-w / 2, d / 2], [w / 2, d / 2]].filter(([x, z]) => {
+          const p = view.controls.target.clone().set(x, 0, z).project(view.camera)
+          const px = ((p.x + 1) / 2) * innerWidth, py = ((1 - p.y) / 2) * innerHeight
+          return px < box.left || px > box.right || py < box.top || py > box.bottom
+        })
+      })
+      expect(hidden, `${preset} at ${width}`).toEqual([])
+    }
+  }
+})
+
+test('slider numbers can be clicked and typed', async ({ page }) => {
+  await open(page)
+  await run(page, `store.setUnit('cm'); store.add('${QHD}')`)
+  const type = async (name: RegExp, text: string, key = 'Enter') => {
+    await page.getByRole('button', { name }).click()
+    await page.keyboard.type(text) // Replaces the number, which starts out selected.
+    await page.keyboard.press(key)
+  }
+  const first = async () => (await monitors(page))[0]
+  const field = page.locator('.entry input')
+
+  await type(/type angle/, '-25')
+  expect((await first()).angle).toBe(-25)
+  await expect(field).toHaveCount(0)
+  await expect(page.locator('.scene')).toBeFocused()
+  await page.keyboard.press('ControlOrMeta+z')
+  expect((await first()).angle).toBe(0)
+
+  await type(/type front to back/, '12.3 back')
+  expect((await first()).z).toBeCloseTo(-123, 5)
+  await type(/type front to back/, '999')
+  expect((await first()).z).toBe(600)
+  await type(/type front to back/, '5', 'Escape')
+  expect((await first()).z).toBe(600)
+  await expect(page.getByRole('heading', { name: '1. 27-inch QHD' })).toBeVisible() // Escape kept the selection.
+
+  await type(/type tilt/, 'abc')
+  await expect(field).toHaveAttribute('aria-invalid', 'true')
+  await page.keyboard.press('Escape')
+
+  // Leaving the field applies it too, and an untouched field changes nothing.
+  await page.getByRole('button', { name: /type angle/ }).click()
+  await field.fill('30')
+  await page.getByRole('button', { name: 'Snapping' }).click()
+  expect((await first()).angle).toBe(30)
+  const before = await monitors(page)
+  await page.getByRole('button', { name: /type height/ }).click()
+  await page.keyboard.press('Enter')
+  expect(await monitors(page)).toEqual(before)
+
+  // Keyboard users keep their place.
+  await page.getByRole('button', { name: /type angle/ }).focus()
+  await page.keyboard.press('Enter')
+  await page.keyboard.type('10')
+  await page.keyboard.press('Enter')
+  expect((await first()).angle).toBe(10)
+  await expect(page.getByRole('button', { name: /type angle/ })).toBeFocused()
+
+  await run(page, `store.select(null); store.setUnit('in')`)
+  await type(/type width/, '60.3')
+  await expect(page.getByRole('button', { name: /type width/ })).toHaveText('60.3 in')
+  await page.waitForFunction(() => location.hash.includes('1532'))
+  await page.reload()
+  await page.waitForFunction(() => (window as any).__app)
+  expect(await page.evaluate(() => (window as any).__app.store.get().layout.desk.width)).toBe(1532)
 })

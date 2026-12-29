@@ -4,9 +4,20 @@ import { defaultUnit, measure, type Measurements, type Unit } from '../core/meas
 import { findOverlaps, findStandWarnings, type Warning } from '../core/overlap'
 import * as place from '../core/placement'
 import { snapMonitor, type Guide } from '../core/snapping'
+import { isRoomId, ROOMS, type RoomId } from '../core/rooms'
 import type { Catalog, Desk, Layout, Mode, Vec3 } from '../core/types'
 
 const HISTORY = 100
+const ROOM_KEY = 'monitor-arranger-room'
+
+/** The backdrop used last in this browser. Storage can be blocked, so it is only a convenience. */
+function savedRoom(): RoomId {
+  try {
+    const id = localStorage.getItem(ROOM_KEY)
+    if (isRoomId(id)) return id
+  } catch { /* Use the default. */ }
+  return ROOMS[0].id
+}
 
 export interface AppState {
   readonly layout: Layout
@@ -15,6 +26,8 @@ export interface AppState {
   readonly message: { text: string; key: number } | null
   readonly snapping: boolean
   readonly dimensions: boolean
+  /** The backdrop. It isn't part of the layout, so undo and links leave it alone. */
+  readonly room: RoomId
   /** Guide lines for the snaps that hold right now. */
   readonly guides: readonly Guide[]
   /** Small screens can look at a layout but not change it. */
@@ -40,7 +53,7 @@ export class Store {
   toPx: (from: Vec3, to: Vec3) => number = () => 0
 
   constructor(readonly catalog: Catalog, layout: Layout = place.emptyLayout()) {
-    this.state = { layout, selected: null, unit: defaultUnit(navigator.language), message: null, snapping: true, dimensions: false, guides: [], viewOnly: false, canUndo: false, canRedo: false }
+    this.state = { layout, selected: null, unit: defaultUnit(navigator.language), message: null, snapping: true, dimensions: false, room: savedRoom(), guides: [], viewOnly: false, canUndo: false, canRedo: false }
   }
 
   get = () => this.state
@@ -114,6 +127,10 @@ export class Store {
   dismissMessage(key: number) { if (this.state.message?.key === key) this.set({ message: null }) }
   setUnit(unit: Unit) { this.set({ unit }) }
   setSnapping(snapping: boolean) { this.set({ snapping }) }
+  setRoom(room: RoomId) {
+    this.set({ room })
+    try { localStorage.setItem(ROOM_KEY, room) } catch { /* Still applies until the page closes. */ }
+  }
   setDimensions(dimensions: boolean) { this.set({ dimensions }) }
   setViewOnly(viewOnly: boolean) { if (viewOnly !== this.state.viewOnly) { this.end(); this.set({ viewOnly }) } }
   say(text: string) { this.set({ message: { text, key: ++this.messageKey } }) }

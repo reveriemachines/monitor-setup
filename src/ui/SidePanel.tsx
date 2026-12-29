@@ -5,7 +5,8 @@ import { formatLength, heightOffDesk } from '../core/measure'
 import { heightRange, rotateBlocked, tiltRange } from '../core/placement'
 import type { MonitorState } from '../core/types'
 import { useAppState, type Store } from '../state/store'
-import { Button, Slider } from './controls'
+import { Button, Group, Slider } from './controls'
+import { Icon } from './icons'
 import { WarningCount, WarningList } from './Warnings'
 
 const angleText = (a: number) => (a === 0 ? '0°' : `${Math.abs(a)}° ${a < 0 ? 'left' : 'right'}`)
@@ -34,18 +35,18 @@ function LayoutPanel({ store, reveal }: Props) {
   const name = (uid: number) => layout.monitors.findIndex((x) => x.uid === uid) + 1
   return (
     <>
-      <h2>Layout</h2>
-      {layout.monitors.length ? (
-        <ol className="monitors">
-          {layout.monitors.map((x) => (
-            <li key={x.uid}><button type="button" onClick={() => store.select(x.uid)}>{specOf(store.catalog, x).name}</button></li>
-          ))}
-        </ol>
-      ) : <p className="empty">No monitors yet.</p>}
+      <Group title="Layout">
+        {layout.monitors.length ? (
+          <ol className="monitors">
+            {layout.monitors.map((x) => (
+              <li key={x.uid}><button type="button" onClick={() => store.select(x.uid)}>{specOf(store.catalog, x).name}</button></li>
+            ))}
+          </ol>
+        ) : <p className="empty">No monitors yet.</p>}
+      </Group>
       <WarningList store={store} onOpen={reveal} />
       {layout.monitors.length > 0 && (
-        <section aria-label="Measurements">
-          <h2>Measurements</h2>
+        <Group title="Measurements">
           <dl>
             <Row label="Overall width" value={size(m.width)} />
             <Row label="Overall height" value={size(m.height)} />
@@ -55,17 +56,18 @@ function LayoutPanel({ store, reveal }: Props) {
               <Row key={`${g.a}-${g.b}`} label={`Gap, ${name(g.a)} to ${name(g.b)}`} value={g.overlapping ? 'Overlapping' : `${size(g.body)} (screens ${size(g.screen)})`} />
             ))}
           </dl>
-        </section>
+        </Group>
       )}
-      <h2>Desk</h2>
-      {viewOnly ? (
-        <dl><Row label="Width" value={size(layout.desk.width)} /><Row label="Depth" value={size(layout.desk.depth)} /></dl>
-      ) : (
-        <>
-          <Slider store={store} label="Width" value={layout.desk.width} min={DESK.minWidth} max={DESK.maxWidth} step={DESK.step} format={size} onChange={(width) => store.setDesk({ width })} />
-          <Slider store={store} label="Depth" value={layout.desk.depth} min={DESK.minDepth} max={DESK.maxDepth} step={DESK.step} format={size} onChange={(depth) => store.setDesk({ depth })} />
-        </>
-      )}
+      <Group title="Desk">
+        {viewOnly ? (
+          <dl><Row label="Width" value={size(layout.desk.width)} /><Row label="Depth" value={size(layout.desk.depth)} /></dl>
+        ) : (
+          <>
+            <Slider store={store} label="Width" value={layout.desk.width} min={DESK.minWidth} max={DESK.maxWidth} step={DESK.step} format={size} unit={unit} onChange={(width) => store.setDesk({ width })} />
+            <Slider store={store} label="Depth" value={layout.desk.depth} min={DESK.minDepth} max={DESK.maxDepth} step={DESK.step} format={size} unit={unit} onChange={(depth) => store.setDesk({ depth })} />
+          </>
+        )}
+      </Group>
     </>
   )
 }
@@ -83,14 +85,18 @@ function MonitorPanel({ store, m }: { store: Store; m: MonitorState }) {
   const only = layout.monitors.every((x) => x.content === m.content)
   return (
     <>
-      <button type="button" className="back" onClick={() => store.select(null)}>‹ All monitors</button>
+      <div className="head">
+      <button type="button" className="back" onClick={() => store.select(null)}><Icon name="back" />All monitors</button>
       <h2>{layout.monitors.indexOf(m) + 1}. {spec.name}</h2>
       <p className="dims">
         {size(spec.outerWidthMm)} × {size(spec.outerHeightMm)}
         {spec.placeholder && <span className="approx">Approximate size</span>}
+        {!!spec.estimated?.length && <span className="approx">Estimated: {spec.estimated.join(', ')}</span>}
       </p>
       <WarningCount store={store} />
+      </div>
 
+      <Group title="Position">
       {viewOnly ? (
         <dl>
           <Row label="Support" value={m.mode === 'stand' ? 'Stand' : 'Mount'} />
@@ -105,27 +111,29 @@ function MonitorPanel({ store, m }: { store: Store; m: MonitorState }) {
             <Button aria-pressed={m.mode === 'mount'} onClick={() => store.setMode(m.uid, 'mount')}>Mount</Button>
           </div>
           {noStand && <p className="reason">{noStand}</p>}
-          <Slider store={store} label="Height of center" value={m.y} min={height.min} max={height.max} format={size}
+          <Slider store={store} label="Height of center" value={m.y} min={height.min} max={height.max} format={size} unit={unit}
             onChange={(y, dragged) => store.drag(m.uid, { y }, { x: false, y: true }, dragged)} />
           {height.min >= height.max && <p className="reason">This stand has a fixed height.</p>}
-          <Slider store={store} label="Front to back" value={m.z} min={-MAX_Z} max={MAX_Z} ends={['Back', 'Front']} format={depthText} onChange={(z) => store.move(m.uid, { z })} />
-          <Slider store={store} label="Angle" value={m.angle} min={-MAX_ANGLE} max={MAX_ANGLE} ends={['Left', 'Right']} format={angleText} onChange={(a) => store.setAngle(m.uid, a)} />
-          <Slider store={store} label="Tilt" value={m.tilt} min={tilt.min} max={tilt.max} ends={['Down', 'Up']} format={tiltText} onChange={(t) => store.setTilt(m.uid, t)} />
+          <Slider store={store} label="Front to back" value={m.z} min={-MAX_Z} max={MAX_Z} ends={['Back', 'Front']} format={depthText} unit={unit} onChange={(z) => store.move(m.uid, { z })} />
+          <Slider store={store} label="Angle" value={m.angle} min={-MAX_ANGLE} max={MAX_ANGLE} ends={['Left', 'Right']} format={angleText} unit="°" onChange={(a) => store.setAngle(m.uid, a)} />
+          <Slider store={store} label="Tilt" value={m.tilt} min={tilt.min} max={tilt.max} ends={['Down', 'Up']} format={tiltText} unit="°" onChange={(t) => store.setTilt(m.uid, t)} />
           <div className="actions">
             <Button reason={rotateBlocked(spec, m)} showReason onClick={() => store.rotate(m.uid)}>Rotate clockwise</Button>
           </div>
-
-          <h2>Screen</h2>
+        </>
+      )}
+      </Group>
+      {!viewOnly && (
+        <Group title="Screen">
           <div className="content">
-            <select aria-label="Screen content" value={m.content} onChange={(e) => store.setContent(e.target.value, m.uid)}>
+            <select className="field" aria-label="Screen content" value={m.content} onChange={(e) => store.setContent(e.target.value, m.uid)}>
               {CONTENT.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
             </select>
             <Button reason={only ? 'Every monitor already shows this.' : null} onClick={() => store.setContent(m.content)}>Apply to all</Button>
           </div>
-        </>
+        </Group>
       )}
-
-      <h2>Measurements</h2>
+      <Group title="Measurements">
       <dl>
         <Row label="Height off the desk" value={size(Math.max(0, heightOffDesk(store.catalog, m)))} />
       </dl>
@@ -141,8 +149,9 @@ function MonitorPanel({ store, m }: { store: Store; m: MonitorState }) {
         )
       })}
 
+      </Group>
       {!viewOnly && (
-        <div className="actions">
+        <div className="block actions">
           <Button reason={full} showReason onClick={() => store.duplicate(m.uid)}>Duplicate</Button>
           <Button className="danger" onClick={() => store.remove(m.uid)}>Delete</Button>
         </div>

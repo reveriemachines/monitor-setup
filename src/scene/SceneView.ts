@@ -8,6 +8,7 @@ import type { AppState, Store } from '../state/store'
 import { contentKey, drawContent } from './content'
 import { Annotations } from './Label'
 import { MonitorView } from './MonitorView'
+import { Room, ROOM } from './room'
 
 const RAD = Math.PI / 180
 export const PRESETS = ['Perspective', 'Front', 'Top', 'Seated', 'Fit'] as const
@@ -19,7 +20,7 @@ const MIN_POLAR = 5 * RAD // 85° above the desk
 const MAX_POLAR = 90 * RAD
 const HANDLE_RADIUS = 150
 const DESK_THICKNESS = 26
-const FLOOR_Y = -730
+const FLOOR_Y = ROOM.floorY
 const EXPORT_WIDTH = 2560
 const SELECTED = '#1f6feb'
 const OVERLAP = '#d9480f'
@@ -41,6 +42,9 @@ export class SceneView {
   private desk = new THREE.Group()
   private deskTop: THREE.Mesh
   private legs: THREE.Mesh[] = []
+  private fill = new THREE.HemisphereLight()
+  private sun = new THREE.DirectionalLight()
+  private room: Room | null = null
   private handle = new THREE.Group()
   private knob: THREE.Mesh
   private raycaster = new THREE.Raycaster()
@@ -56,7 +60,8 @@ export class SceneView {
   /** Counts frames, to check that drawing stops when nothing changes. */
   frames = 0
 
-  constructor(private host: HTMLElement, private store: Store) {
+  /** `host` holds the picture. `clear` is the part of it that no panel covers: views are framed there, and it is what gets exported. */
+  constructor(private host: HTMLElement, private store: Store, private clear: HTMLElement = host) {
     this.renderer = new THREE.WebGLRenderer({ antialias: true })
     this.renderer.setPixelRatio(Math.min(2, window.devicePixelRatio))
     this.renderer.shadowMap.enabled = true
@@ -65,15 +70,14 @@ export class SceneView {
     host.append(canvas)
 
     this.scene.background = new THREE.Color('#dfe3e8')
-    this.scene.add(new THREE.HemisphereLight('#ffffff', '#b9b2a8', 2.1))
-    const sun = new THREE.DirectionalLight('#ffffff', 2)
-    sun.position.set(-900, 2400, 1800)
+    // Each room sets the light's color, strength and direction.
+    const { sun } = this
     sun.castShadow = true
     sun.shadow.mapSize.set(2048, 2048)
     Object.assign(sun.shadow.camera, { left: -2600, right: 2600, top: 2000, bottom: -2000, near: 100, far: 6000 })
     sun.shadow.normalBias = 3
     sun.shadow.radius = 4
-    this.scene.add(sun)
+    this.scene.add(this.fill, sun)
 
     const wood = new THREE.MeshStandardMaterial({ color: '#c9a981', roughness: 0.75 })
     const steel = new THREE.MeshStandardMaterial({ color: '#4b4f56', roughness: 0.6 })
@@ -82,10 +86,7 @@ export class SceneView {
     this.deskTop.castShadow = this.deskTop.receiveShadow = true
     this.legs = [0, 1, 2, 3].map(() => new THREE.Mesh(unitBox, steel))
     this.desk.add(this.deskTop, ...this.legs)
-    const floor = new THREE.Mesh(new THREE.CircleGeometry(9000, 64), new THREE.MeshBasicMaterial({ color: '#cfd4da' }))
-    floor.rotation.x = -Math.PI / 2
-    floor.position.y = FLOOR_Y
-    this.scene.add(this.desk, floor)
+    this.scene.add(this.desk)
 
     const accent = new THREE.MeshBasicMaterial({ color: '#1f6feb', depthTest: false, transparent: true })
     const track = new THREE.BufferGeometry().setFromPoints(Array.from({ length: 61 }, (_, i) => {
@@ -128,6 +129,7 @@ export class SceneView {
 
     const observer = new ResizeObserver(() => this.resize())
     observer.observe(host)
+    observer.observe(clear)
     this.cleanup.push(() => observer.disconnect(), store.subscribe(() => this.sync()))
     this.resize()
     this.sync()
@@ -140,6 +142,7 @@ export class SceneView {
     this.controls.dispose()
     this.monitors.forEach((m) => m.dispose())
     this.textures.forEach((t) => t.dispose())
+    this.room?.dispose()
     this.guides.dispose()
     this.dimensions.dispose()
     this.renderer.dispose()
@@ -183,7 +186,7 @@ export class SceneView {
 
   private mmPerPixel(at: THREE.Vector3) {
     const depth = at.clone().sub(this.camera.position).dot(this.camera.getWorldDirection(new THREE.Vector3()))
-    return (2 * Math.max(1, depth) * Math.tan((this.camera.fov * RAD) / 2)) / Math.max(1, this.host.clientHeight)
+    return (2 * Math.max(1, depth) * Math.tan((this.camera.fov * RAD) / 2)) / this.frameBox().h
   }
 
   private screenDistance(a: Vec3, b: Vec3) {
@@ -194,19 +197,20 @@ export class SceneView {
 
   /** A PNG of the current view. Selection, handles, guides and warnings are left out (IMG-2). */
   exportImage(): Promise<Blob> {
-    const w = Math.max(1, this.host.clientWidth), h = Math.max(1, this.host.clientHeight)
+    const { w, h } = this.frameBox()
     const ratio = this.renderer.getPixelRatio()
     const handle = this.handle.visible
     this.handle.visible = this.guides.group.visible = false
     this.monitors.forEach((m) => m.setOutline(null))
     this.renderer.setPixelRatio(1)
+    this.camera.clearViewOffset()
     this.renderer.setSize(EXPORT_WIDTH, Math.round((EXPORT_WIDTH * h) / w), false)
     this.render()
     // toBlob copies the picture before it returns, so the view can be restored right away.
     const blob = new Promise<Blob>((resolve, reject) =>
       this.renderer.domElement.toBlob((b) => (b ? resolve(b) : reject(new Error('The image could not be created'))), 'image/png'))
     this.renderer.setPixelRatio(ratio)
-    this.renderer.setSize(w, h)
+    this.resize()
     this.handle.visible = handle
     this.guides.group.visible = true
     this.outlines()
@@ -214,12 +218,27 @@ export class SceneView {
     return blob
   }
 
+  /** The clear area in pixels, measured from the top left of the picture. */
+  private frameBox() {
+    const a = this.host.getBoundingClientRect(), b = this.clear.getBoundingClientRect()
+    return { x: b.left - a.left, y: b.top - a.top, w: Math.max(1, b.width), h: Math.max(1, b.height) }
+  }
+
   private resize() {
-    const w = Math.max(1, this.host.clientWidth), h = Math.max(1, this.host.clientHeight)
-    this.renderer.setSize(w, h)
-    this.camera.aspect = w / h
-    this.camera.updateProjectionMatrix()
+    const width = Math.max(1, this.host.clientWidth), height = Math.max(1, this.host.clientHeight)
+    const { x, y, w, h } = this.frameBox()
+    this.renderer.setSize(width, height)
+    // The camera is set up for the clear area, then the picture is extended behind the panels.
+    this.camera.setViewOffset(w, h, -x, -y, width, height)
+    this.controls.panSpeed = height / h
     this.invalidate()
+  }
+
+  /** Whether a point shows inside the clear area. `edge` is 1 at its border. */
+  private shows(point: THREE.Vector3, edge: number, { x, y, w, h } = this.frameBox()) {
+    const p = point.clone().project(this.camera)
+    const px = ((p.x + 1) / 2) * this.host.clientWidth - x, py = ((1 - p.y) / 2) * this.host.clientHeight - y
+    return Math.abs((px / w) * 2 - 1) < edge && Math.abs((py / h) * 2 - 1) < edge && p.z < 1
   }
 
   /** Brings the scene in line with the store. */
@@ -227,8 +246,14 @@ export class SceneView {
     const state = this.store.get(), before = this.drawn
     const { layout, selected } = state
     const same = (...keys: (keyof AppState)[]) => before !== null && keys.every((k) => before[k] === state[k])
-    if (same('layout', 'selected', 'guides', 'dimensions', 'unit', 'viewOnly')) return
+    if (same('layout', 'selected', 'guides', 'dimensions', 'unit', 'viewOnly', 'room')) return
     this.drawn = state
+    if (!same('room')) {
+      this.room?.dispose()
+      this.room = new Room(state.room)
+      this.room.light(this.fill, this.sun)
+      this.scene.add(this.room.group)
+    }
     if (layout.desk !== before?.layout.desk) {
       const { width, depth } = layout.desk
       this.deskTop.scale.set(width, DESK_THICKNESS, depth)
@@ -331,10 +356,8 @@ export class SceneView {
       return [b.minX, b.maxX].flatMap((x) => [b.minY, b.maxY].flatMap((y) => [b.minZ, b.maxZ].map((z) => new THREE.Vector3(x, y, z))))
     })
     this.camera.updateMatrixWorld()
-    const visible = points.every((p) => {
-      const q = p.clone().project(this.camera)
-      return Math.abs(q.x) < 0.97 && Math.abs(q.y) < 0.97 && q.z < 1
-    })
+    const box = this.frameBox()
+    const visible = points.every((p) => this.shows(p, 0.97, box))
     if (visible || !points.length) return
     const dir = this.camera.position.clone().sub(this.controls.target).normalize()
     const target = new THREE.Box3().setFromPoints(points).getCenter(new THREE.Vector3())
@@ -369,11 +392,11 @@ export class SceneView {
   private keepDeskInView() {
     const { width, depth } = this.store.get().layout.desk
     this.camera.updateMatrixWorld()
+    const box = this.frameBox()
     let visible = false
     for (let i = 0; i <= 8 && !visible; i++)
       for (let j = 0; j <= 4 && !visible; j++) {
-        const p = new THREE.Vector3((i / 8 - 0.5) * width, 0, (j / 4 - 0.5) * depth).project(this.camera)
-        visible = Math.abs(p.x) < 0.95 && Math.abs(p.y) < 0.95 && p.z < 1
+        visible = this.shows(new THREE.Vector3((i / 8 - 0.5) * width, 0, (j / 4 - 0.5) * depth), 0.95, box)
       }
     const { target } = this.controls
     if (visible) {

@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import { findMonitor, specOf } from '../core/geometry'
 import { standWarningText, type Warning } from '../core/overlap'
 import { useAppState, type Store } from '../state/store'
+import { Group } from './controls'
 
 const nameOf = (store: Store, uid: number) => {
   const { monitors } = store.get().layout
@@ -16,8 +17,7 @@ export function WarningList({ store, onOpen }: { store: Store; onOpen: (uids: nu
   useAppState(store)
   const { warnings } = store.derived()
   return (
-    <section aria-label="Warnings">
-      <h2 id="warnings" tabIndex={-1}>Warnings{warnings.length > 0 && ` (${warnings.length})`}</h2>
+    <Group id="warnings" title={<>Warnings{warnings.length > 0 && ` (${warnings.length})`}</>}>
       {warnings.length ? (
         <ul className="warnings">
           {warnings.map((w) => (
@@ -30,7 +30,7 @@ export function WarningList({ store, onOpen }: { store: Store; onOpen: (uids: nu
           ))}
         </ul>
       ) : <p className="empty">None.</p>}
-    </section>
+    </Group>
   )
 }
 

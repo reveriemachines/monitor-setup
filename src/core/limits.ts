@@ -17,7 +17,8 @@ export const ceil1 = (v: number) => Math.ceil(v * 10 - 1e-6) / 10 + 0
 export const floor1 = (v: number) => Math.floor(v * 10 + 1e-6) / 10 + 0
 
 export function clampDesk(desk: Desk): Desk {
-  const snap = (v: number, lo: number, hi: number) => clamp(Math.round(v / DESK.step) * DESK.step, lo, hi)
+  // Whole millimeters, so that a typed size is kept. The sliders themselves move in steps of `DESK.step`.
+  const snap = (v: number, lo: number, hi: number) => clamp(Math.round(v), lo, hi)
   return {
     width: snap(desk.width, DESK.minWidth, DESK.maxWidth),
     depth: snap(desk.depth, DESK.minDepth, DESK.maxDepth),

@@ -1,25 +1,29 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
+import { ROOMS, type RoomId } from '../core/rooms'
 import { PRESETS, SceneView } from '../scene/SceneView'
 import type { ShareLink } from '../state/share'
 import { useAppState, type Store } from '../state/store'
 import { CatalogPanel } from './CatalogPanel'
-import { Button } from './controls'
+import { Button, Menu } from './controls'
+import { Icon } from './icons'
 import { handleShortcut } from './shortcuts'
 import { SidePanel } from './SidePanel'
 import { WarningAnnouncer } from './Warnings'
 
 const SMALL = '(max-width: 1023px)'
+const MAC = /Mac|iPhone|iPad/.test(navigator.platform)
+const COMMAND = MAC ? '⌘' : 'Ctrl '
 const two = (n: number) => String(n).padStart(2, '0')
 const imageName = (d = new Date()) => `monitor-layout-${d.getFullYear()}-${two(d.getMonth() + 1)}-${two(d.getDate())}.png`
 
 export function App({ store, link }: { store: Store; link: ShareLink }) {
-  const { layout, selected, message, unit, canUndo, canRedo, snapping, dimensions, viewOnly } = useAppState(store)
+  const { layout, selected, message, unit, canUndo, canRedo, snapping, dimensions, room, viewOnly } = useAppState(store)
   const host = useRef<HTMLDivElement>(null)
+  const clear = useRef<HTMLDivElement>(null)
   const view = useRef<SceneView | null>(null)
   const linkDialog = useRef<HTMLDialogElement>(null)
   const [address, setAddress] = useState('')
   const [no3d, setNo3d] = useState(false)
-  const focusScene = useCallback(() => host.current?.focus({ preventScroll: true }), [])
   const reveal = useCallback((uids: number[]) => view.current?.reveal(uids), [])
 
   useEffect(() => {
@@ -32,7 +36,7 @@ export function App({ store, link }: { store: Store; link: ShareLink }) {
 
   useEffect(() => {
     try {
-      view.current = new SceneView(host.current!, store)
+      view.current = new SceneView(host.current!, store, clear.current!)
     } catch (error) {
       console.error(error)
       setNo3d(true)
@@ -41,6 +45,34 @@ export function App({ store, link }: { store: Store; link: ShareLink }) {
     if (import.meta.env.MODE !== 'production') Object.assign(window, { __app: { store, view: view.current } })
     return () => { view.current?.dispose(); view.current = null }
   }, [store])
+
+  // After using a button, slider or menu with the mouse, focus goes back to the scene so movement keys work right away.
+  // Keyboard users keep their place.
+  useEffect(() => {
+    let control: Element | null = null
+    const release = () => {
+      if (control && !linkDialog.current?.open) host.current?.focus({ preventScroll: true })
+      control = null
+    }
+    const onDown = (e: PointerEvent) => { control = (e.target as Element).closest('.app button, .app input[type=range], .app select') }
+    // A slider can be let go anywhere, so it ends on pointerup. Buttons end on click, after their own action.
+    const onUp = () => { if (control?.tagName === 'INPUT') release() }
+    const onClick = () => { if (control?.tagName === 'BUTTON' && !control.matches('[popovertarget], [data-keeps-focus]')) release() }
+    const onChange = (e: Event) => { if (control === e.target && control?.tagName === 'SELECT') release() }
+    const onKey = () => { control = null }
+    window.addEventListener('pointerdown', onDown)
+    window.addEventListener('pointerup', onUp)
+    window.addEventListener('click', onClick)
+    window.addEventListener('change', onChange)
+    window.addEventListener('keydown', onKey, true)
+    return () => {
+      window.removeEventListener('pointerdown', onDown)
+      window.removeEventListener('pointerup', onUp)
+      window.removeEventListener('click', onClick)
+      window.removeEventListener('change', onChange)
+      window.removeEventListener('keydown', onKey, true)
+    }
+  }, [])
 
   // A link opened in this tab starts from the Perspective view.
   useEffect(() => {
@@ -97,36 +129,42 @@ export function App({ store, link }: { store: Store; link: ShareLink }) {
       <header className="toolbar" role="group" aria-label="Tools">
         {!viewOnly && (
           <div className="group">
-            <Button reason={canUndo ? null : 'Nothing to undo'} onClick={() => store.undo()}>Undo</Button>
-            <Button reason={canRedo ? null : 'Nothing to redo'} onClick={() => store.redo()}>Redo</Button>
+            <Button className="tool" aria-label="Undo" tip={['Undo', `${COMMAND}Z`]} reason={canUndo ? null : 'Nothing to undo'} onClick={() => store.undo()}><Icon name="undo" /></Button>
+            <Button className="tool" aria-label="Redo" tip={['Redo', MAC ? '⇧⌘Z' : 'Ctrl Shift Z']} reason={canRedo ? null : 'Nothing to redo'} onClick={() => store.redo()}><Icon name="redo" /></Button>
           </div>
         )}
-        <div className="group" role="group" aria-label="Camera view">
-          {PRESETS.map((p) => <Button key={p} reason={noScene} onClick={() => view.current?.setView(p)}>{p}</Button>)}
-        </div>
+        <Menu label="View" icon={<Icon name="camera" />} items={PRESETS.map((p) => ({ name: p, reason: noScene, onClick: () => view.current?.setView(p) }))} />
         <div className="group">
-          {!viewOnly && <Button className="toggle" aria-pressed={snapping} onClick={() => store.setSnapping(!snapping)}>Snapping</Button>}
-          <Button className="toggle" aria-pressed={dimensions} onClick={() => store.setDimensions(!dimensions)}>Dimensions</Button>
+          {!viewOnly && <Button className="tool" aria-label="Snapping" tip={['Snapping']} aria-pressed={snapping} onClick={() => store.setSnapping(!snapping)}><Icon name="snap" /></Button>}
+          <Button className="tool" aria-label="Dimensions" tip={['Dimensions']} aria-pressed={dimensions} onClick={() => store.setDimensions(!dimensions)}><Icon name="ruler" /></Button>
         </div>
-        <div className="group segmented" role="group" aria-label="Units">
+        <label className="room"><span className="sr-only">Room</span><Icon name="room" />
+          <select className="field" value={room} onChange={(e) => store.setRoom(e.target.value as RoomId)}>
+            {ROOMS.map((r) => <option key={r.id} value={r.id}>{r.name}</option>)}
+          </select>
+        </label>
+        <div className="segmented" role="group" aria-label="Units">
           <Button aria-pressed={unit === 'cm'} aria-label="Centimeters" onClick={() => store.setUnit('cm')}>cm</Button>
           <Button aria-pressed={unit === 'in'} aria-label="Inches" onClick={() => store.setUnit('in')}>in</Button>
         </div>
         <div className="group last">
-          <Button onClick={copyLink}>Copy link</Button>
-          <Button reason={noScene} onClick={exportImage}>Export image</Button>
+          <Button className="tool" aria-label="Copy link" tip={['Copy link']} onClick={copyLink}><Icon name="link" /></Button>
+          <Button className="primary" aria-label="Export image" tip={['Export image']} reason={noScene} onClick={exportImage}>Export</Button>
         </div>
       </header>
       {viewOnly && <p className="view-note">You can look around and measure here. To edit this layout, use a screen at least 1,024 pixels wide.</p>}
-      {!viewOnly && <CatalogPanel store={store} focusScene={focusScene} />}
+      {!viewOnly && <CatalogPanel store={store} />}
       <main className="stage">
-        {no3d
-          ? <p className="overlay center" role="alert">This browser can't display 3D graphics. Turn on hardware acceleration or try another browser.</p>
-          : <div ref={host} className="scene" tabIndex={0} role="application"
+        {!no3d &&
+          <div ref={host} className="scene" tabIndex={0} role="application"
               aria-label="3D desk. With a monitor selected, use the arrow keys, W and S to move it, and the square bracket keys to turn it. With nothing selected, the arrow keys turn the camera. Plus and minus zoom." />}
+        {/* The part of the window no panel covers. */}
+        <div ref={clear} className="clear">
+        {no3d && <p className="overlay center" role="alert">This browser can't display 3D graphics. Turn on hardware acceleration or try another browser.</p>}
         {!no3d && !layout.monitors.length && <p className="overlay center">{viewOnly ? 'This layout has no monitors.' : 'Add a monitor from the list to start.'}</p>}
         {selected !== null && !no3d && !viewOnly && <p className="overlay hint"><kbd>W</kbd> back <kbd>S</kbd> forward</p>}
         <div className="messages" role="status" aria-live="polite">{message && <p key={message.key}>{message.text}</p>}</div>
+        </div>
         <WarningAnnouncer store={store} />
       </main>
       <SidePanel store={store} reveal={reveal} />

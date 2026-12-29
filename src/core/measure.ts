@@ -19,6 +19,21 @@ export const formatLength = (mm: number, unit: Unit) => {
   return `${v === '-0.0' ? '0.0' : v} ${unit}`
 }
 
+/**
+ * Reads a typed slider value: millimeters for a length, degrees for '°'. A plain number uses the unit on screen,
+ * and 'cm', 'mm', 'in' or a double quote sets another. 'back', 'left' or 'down' make it negative. Null if it can't be read.
+ */
+export function parseEntry(text: string, unit: Unit | '°'): number | null {
+  const found = /^([+\-−]?)\s*(\d+(?:[.,]\d*)?|[.,]\d+)\s*(cm|mm|in|"|″|°)?\s*(back|left|down|front|forward|right|up)?$/i.exec(text.trim())
+  if (!found) return null
+  const [, sign, digits, suffix, word] = found
+  const typed = suffix?.toLowerCase().replace(/["″]/, 'in')
+  if (typed && (typed === '°') !== (unit === '°')) return null
+  const scale = { mm: 1, cm: 10, in: 25.4, '°': 1 }[(typed ?? unit) as 'mm' | Unit | '°']
+  const negative = word ? /back|left|down/i.test(word) : sign !== '' && sign !== '+'
+  return Number(digits.replace(',', '.')) * scale * (negative ? -1 : 1) + 0
+}
+
 export interface Gap {
   kind: 'side' | 'stacked'
   /** Side by side: left then right. Stacked: lower then upper. */

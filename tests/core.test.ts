@@ -1,7 +1,8 @@
 import { describe, expect, it } from 'vitest'
-import { loadCatalog, searchCatalog } from '../src/core/catalog'
+import { brands, calculatedSize, loadCatalog, searchCatalog, type CatalogFilter } from '../src/core/catalog'
 import { bodyBounds, sideEdge, specOf, toWorld } from '../src/core/geometry'
-import { defaultUnit, findGaps, formatLength } from '../src/core/measure'
+import { backDepth, backShape, basePieces, bodySolids, standColumn } from '../src/core/shape'
+import { defaultUnit, findGaps, formatLength, parseEntry } from '../src/core/measure'
 import { findOverlaps } from '../src/core/overlap'
 import { addMonitor, duplicateMonitor, moveMonitor, rotateMonitor, setAngle, setDesk, setMode, setTilt } from '../src/core/placement'
 import { snapMonitor } from '../src/core/snapping'
@@ -15,22 +16,96 @@ describe('catalog', () => {
       ['bodyDepthMm', (e) => (e.bodyDepthMm = 0)],
       ['activeWidthMm', (e) => (e.activeWidthMm = -5)],
       ['id must', (e) => (e.id = 'Not Valid')],
+      ['brand must', (e) => (e.brand = 3)],
+      ['estimated must', (e) => (e.estimated = 'chin')],
+      ['back.edgeMm', (e) => (e.back = { edgeMm: 500 })],
+      ['basePlan', (e) => (e.stand.basePlan = [[0, 2], [1, 1], [0, 0]])],
+      ['baseBandMm needs', (e) => (e.stand.baseBandMm = 30)],
       ['already used', (e) => (e.id = 'generic-24-wuxga')],
     ]
     for (const [reason, edit] of cases) {
       const raw = rawCatalog()
       edit(raw[4])
       const r = loadCatalog(raw)
-      expect(r.catalog.size).toBe(9)
+      expect(r.catalog.size).toBe(raw.length - 1)
       expect(r.problems[0].reason).toContain(reason)
     }
     expect(loadCatalog([null, 3, 'x']).problems).toHaveLength(3)
   })
   it('searches name, size and resolution, sorted by diagonal', () => {
-    expect(searchCatalog(catalog, '').map((s) => s.diagonalIn)).toEqual([23.8, 24.1, 27, 27, 27, 27.6, 31.5, 34, 37.5, 49])
-    expect(searchCatalog(catalog, '3840x2160')).toHaveLength(2)
-    expect(searchCatalog(catalog, '31.5')[0].id).toBe('generic-32-4k')
-    expect(searchCatalog(catalog, 'ULTRAWIDE')).toHaveLength(3)
+    const starter = loadCatalog(rawCatalog().filter((e) => e.placeholder)).catalog
+    expect(searchCatalog(starter, '').map((s) => s.diagonalIn)).toEqual([23.8, 24.1, 27, 27, 27, 27.6, 31.5, 34, 37.5, 49])
+    expect(searchCatalog(starter, '3840x2160')).toHaveLength(2)
+    expect(searchCatalog(starter, '31.5')[0].id).toBe('generic-32-4k')
+    expect(searchCatalog(starter, 'ULTRAWIDE')).toHaveLength(3)
+    expect(searchCatalog(catalog, 'dell 3840x2160').map((s) => s.id)).toEqual(['dell-p2723qe', 'dell-u2723qe', 'dell-u3223qe', 'dell-aw3225qf'])
+  })
+  it('filters by brand, diagonal, screen width and screen height', () => {
+    const ids = (f: CatalogFilter, q = '') => searchCatalog(catalog, q, f).map((s) => s.id)
+    expect(brands(catalog)).toContain('BenQ')
+    for (const s of searchCatalog(catalog, '', { brand: 'LG' })) expect(s.brand).toBe('LG')
+    // 26.5 and 27 inch screens are both sold as 27, but 27.6 is a 28.
+    const d = searchCatalog(catalog, '', { diagonalIn: [27, 27] }).map((s) => s.diagonalIn)
+    expect(new Set(d)).toEqual(new Set([26.5, 27]))
+    expect(ids({ diagonalIn: [31.5, 31.5] })).toContain('benq-pd3220u')
+    for (const s of searchCatalog(catalog, '', { widthMm: [600, 800], heightMm: [null, 340] })) {
+      expect(s.activeWidthMm).toBeGreaterThan(598)
+      expect(s.activeWidthMm).toBeLessThan(802)
+      expect(s.activeHeightMm).toBeLessThan(342)
+    }
+    expect(ids({ brand: 'Samsung', widthMm: [1000, null] })).toEqual(['samsung-odyssey-g9-g95c', 'samsung-odyssey-neo-g9-g95nc'])
+    expect(ids({ brand: 'Dell', diagonalIn: [34, null] }, 'oled')).toEqual([])
+    expect(ids({ brand: 'Dell', diagonalIn: [34, null] }, 'aw')).toEqual(['dell-aw3423dwf'])
+    expect(ids({ diagonalIn: [40, 30] })).toEqual([])
+    const { brand: _, ...plain } = rawCatalog()[0]
+    expect(brands(loadCatalog([plain]).catalog)).toEqual(['Other'])
+  })
+  it('has a brand on every monitor', () => {
+    for (const s of catalog.values()) expect(s.brand, s.id).toBeTruthy()
+  })
+})
+
+describe('body shape', () => {
+  it('is thin at the edges and reaches the published depth in the middle', () => {
+    for (const spec of catalog.values()) {
+      const k = backShape(spec), { arc, height } = calculatedSize(spec)
+      expect(backDepth(spec, arc / 2, 0), spec.id).toBeCloseTo(k.edge)
+      expect(backDepth(spec, 0, height / 2), spec.id).toBeCloseTo(k.edge)
+      expect(backDepth(spec, 0, 0), spec.id).toBeCloseTo(k.depth)
+      const deepest = Math.max(...bodySolids(spec).flatMap((s) => s.points.map((p) => -p.z)))
+      expect(deepest, spec.id).toBeCloseTo(spec.bodyDepthMm, 0)
+    }
+  })
+  it('keeps the stand column under the monitor at every height', () => {
+    for (const spec of catalog.values()) {
+      if (!spec.stand) continue
+      const half = calculatedSize(spec).height / 2
+      for (const top of [spec.stand.minTopMm, spec.stand.maxTopMm]) {
+        const c = standColumn(spec, { y: top - half })
+        expect(c.height, spec.id).toBeGreaterThan(0)
+        expect(c.height, spec.id).toBeLessThanOrEqual(top)
+        if (c.arm) expect(c.arm.from.y, spec.id).toBeLessThanOrEqual(c.height)
+      }
+    }
+  })
+})
+
+describe('strip-shaped base', () => {
+  it('stays inside its published size and leaves the open middle free', () => {
+    const spec = catalog.get('lg-34wp85cn')!, s = spec.stand!
+    const pieces = basePieces(spec)
+    expect(pieces).toHaveLength(s.basePlan!.length - 1)
+    for (const p of pieces.flat()) {
+      expect(Math.abs(p.x)).toBeLessThanOrEqual(s.baseWidthMm / 2 + 0.01)
+      expect(Math.abs(p.z)).toBeLessThanOrEqual(s.baseDepthMm / 2 + 0.01)
+    }
+    // Nothing covers the front middle, where a full plate would.
+    const inside = (piece: { x: number; z: number }[], x: number, z: number) => {
+      const signs = piece.map((a, i) => { const b = piece[(i + 1) % piece.length]; return (b.x - a.x) * (z - a.z) - (b.z - a.z) * (x - a.x) })
+      return signs.every((v) => v > 0) || signs.every((v) => v < 0)
+    }
+    expect(pieces.some((p) => inside(p, 0, s.baseDepthMm / 4))).toBe(false)
+    expect(pieces.some((p) => inside(p, 5, -s.baseDepthMm / 2 + s.baseBandMm! / 2))).toBe(true)
   })
 })
 
@@ -62,7 +137,7 @@ describe('placement', () => {
   })
   it('resizing the desk never moves a monitor', () => {
     const l = build(QHD, CHIN)
-    expect(setDesk(l, { width: 803, depth: 9999 })).toEqual({ desk: { width: 800, depth: 1000 }, monitors: l.monitors })
+    expect(setDesk(l, { width: 803.4, depth: 9999 })).toEqual({ desk: { width: 803, depth: 1000 }, monitors: l.monitors })
   })
   it('duplicates every setting', () => {
     const l = patch(build(QHD), 1, { tilt: 7, angle: 12, content: 'code', orientation: 90, y: 340 })
@@ -157,5 +232,20 @@ describe('measurements', () => {
     expect(defaultUnit('en-US')).toBe('in')
     expect(defaultUnit('en-GB')).toBe('cm')
     expect(defaultUnit(undefined)).toBe('cm')
+  })
+})
+
+describe('typed values', () => {
+  it('reads numbers, units and directions', () => {
+    const cases: [string, 'in' | 'cm' | '°', number | null][] = [
+      ['12.5', 'in', 317.5], [' 12,5 ', 'cm', 125], ['30 cm', 'in', 300], ['10"', 'cm', 254], ['-7', 'in', -177.8], ['7 in back', 'in', -177.8],
+      ['+3', 'cm', 30], ['15 left', '°', -15], ['15° right', '°', 15], ['.5', 'cm', 5], ['0', 'cm', 0],
+      ['', 'in', null], ['abc', 'in', null], ['1.2.3', 'in', null], ['5 cm', '°', null], ['5°', 'cm', null], ['1e3', 'cm', null],
+    ]
+    for (const [text, unit, mm] of cases) {
+      const got = parseEntry(text, unit)
+      if (mm === null) expect(got, text).toBeNull()
+      else expect(got, text).toBeCloseTo(mm, 6)
+    }
   })
 })

@@ -14,12 +14,49 @@ export interface StandSpec {
   canPivot: boolean
   tiltMinDeg: number
   tiltMaxDeg: number
+  /** Base outline as fractions of its width and depth, from its center. Left out: a rectangle. */
+  basePlan?: [number, number][]
+  /** The base is a strip this wide along basePlan, open between its first and last points, instead of a full plate. */
+  baseBandMm?: number
+  /** Left out: a plain column directly behind the body. */
+  column?: {
+    widthMm: number
+    depthMm: number
+    /** Column height at the lowest and highest settings. */
+    minHeightMm: number
+    maxHeightMm: number
+    /** How far the column's center sits behind the front face, at its top and foot. */
+    topBehindMm: number
+    footBehindMm: number
+    armWidthMm: number
+    armHeightMm: number
+    /** Where the arm meets the body, up from its center. */
+    armYMm: number
+    /** Fixed height of the arm's joint on the column. Left out: the arm stays level. */
+    jointMm?: number
+  }
+}
+
+/** The shape behind the screen. Left out: a typical shape for the body's depth. */
+export interface BackSpec {
+  edgeMm: number
+  /** Distance over which the back swells from the edge to its full depth. */
+  sideRiseMm?: number
+  topRiseMm?: number
+  bottomRiseMm?: number
+  color?: string
+  /** A round section between the body and the stand, from this depth out to bodyDepthMm. */
+  hub?: { diameterMm: number; tipDiameterMm: number; fromMm: number }
 }
 
 export interface MonitorSpec {
   id: string
   name: string
+  /** Used by the brand filter. Entries without one are listed under "Other". */
+  brand?: string
   placeholder: boolean
+  /** Parts of a real model whose sizes the maker doesn't publish, in plain words. */
+  estimated?: string[]
   diagonalIn: number
   resolution: [number, number]
   activeWidthMm: number
@@ -31,6 +68,7 @@ export interface MonitorSpec {
   bodyDepthMm: number
   bodyColor: string
   stand: StandSpec | null
+  back?: BackSpec
 }
 
 export type Catalog = ReadonlyMap<string, MonitorSpec>

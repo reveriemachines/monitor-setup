@@ -236,12 +236,12 @@ export const contentKey = (spec: MonitorSpec, orientation: Orientation, content:
   content === 'off' ? 'off' : `${spec.id}|${orientation}|${content}${content === 'identify' ? `|${number}` : ''}`
 
 /** Draws a screen so that it looks upright once the monitor is turned to its orientation. */
-export function drawContent(spec: MonitorSpec, orientation: Orientation, content: string, number: number): HTMLCanvasElement {
+export function drawContent(spec: MonitorSpec, orientation: Orientation, content: string, number: number, maxPixels = Infinity): HTMLCanvasElement {
   const canvas = document.createElement('canvas')
   if (content === 'off') { canvas.width = canvas.height = 4; off(canvas.getContext('2d')!, 4, 4); return canvas }
   const w = spec.activeWidthMm * PX_PER_MM, h = spec.activeHeightMm * PX_PER_MM
   // Pictures need fewer pixels than small text.
-  const limit = content.startsWith('wallpaper') || content === 'identify' ? 2048 : MAX_TEXTURE
+  const limit = Math.min(maxPixels, content.startsWith('wallpaper') || content === 'identify' ? 2048 : MAX_TEXTURE)
   const k = Math.min(1, limit / Math.max(w, h))
   canvas.width = Math.round(w * k)
   canvas.height = Math.round(h * k)

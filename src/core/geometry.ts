@@ -1,4 +1,5 @@
 import { calculatedSize } from './catalog'
+import { backShape, basePieces, basePlan, bodySolids } from './shape'
 import type { Catalog, Layout, MonitorSpec, MonitorState, Orientation, Side, Vec3 } from './types'
 
 const RAD = Math.PI / 180
@@ -49,9 +50,11 @@ const outlineCache = new WeakMap<MonitorSpec, Vec3[]>()
 function bodyPoints(spec: MonitorSpec): Vec3[] {
   let pts = outlineCache.get(spec)
   if (!pts) {
-    const h = calculatedSize(spec).height / 2
-    pts = frontProfile(spec, 96).flatMap(({ x, z }) =>
-      [-h, h].flatMap((y) => [{ x, y, z }, { x, y, z: z - spec.bodyDepthMm }]))
+    const h = calculatedSize(spec).height / 2, { edge } = backShape(spec)
+    pts = [
+      ...frontProfile(spec, 96).flatMap(({ x, z }) => [-h, h].flatMap((y) => [{ x, y, z }, { x, y, z: z - edge }])),
+      ...bodySolids(spec).flatMap((s) => s.points.filter((p) => Math.abs(p.y) < h - 0.01)),
+    ]
     outlineCache.set(spec, pts)
   }
   return pts
@@ -114,15 +117,14 @@ export function baseCenter(spec: MonitorSpec, pose: Pose) {
   return { x: pose.x - off * Math.sin(pose.angle * RAD), z: pose.z - off * Math.cos(pose.angle * RAD) }
 }
 
-export function baseCorners(spec: MonitorSpec, pose: Pose): { x: number; z: number }[] {
-  if (!spec.stand) return []
+const onDesk = (spec: MonitorSpec, pose: Pose) => {
   const c = baseCenter(spec, pose), a = pose.angle * RAD
-  const w = spec.stand.baseWidthMm / 2, d = spec.stand.baseDepthMm / 2
-  return [[-w, -d], [w, -d], [w, d], [-w, d]].map(([x, z]) => ({
+  return ({ x, z }: { x: number; z: number }) => ({
     x: c.x + x * Math.cos(a) + z * Math.sin(a), z: c.z - x * Math.sin(a) + z * Math.cos(a),
-  }))
+  })
 }
 
-/** The part of the stand the spec leaves open: base thickness and column size. */
-export const STAND_BASE_HEIGHT = 8
-export const STAND_COLUMN = { width: 50, depth: 25 }
+export const baseCorners = (spec: MonitorSpec, pose: Pose) => basePlan(spec).map(onDesk(spec, pose))
+
+/** Convex pieces of the base, on the desk. */
+export const baseParts = (spec: MonitorSpec, pose: Pose) => basePieces(spec).map((p) => p.map(onDesk(spec, pose)))
