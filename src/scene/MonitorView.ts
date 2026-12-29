@@ -16,7 +16,8 @@ export class MonitorView {
   private stand = new THREE.Group()
   private column: THREE.Mesh | null = null
   private plate: THREE.Mesh
-  private outline: THREE.Mesh
+  private outline: THREE.Mesh<THREE.BufferGeometry, THREE.MeshBasicMaterial>
+  private screen: THREE.MeshBasicMaterial
   private owned: { dispose(): void }[] = []
   private state: MonitorState | null = null
 
@@ -25,7 +26,7 @@ export class MonitorView {
     const color = new THREE.Color(spec.bodyColor)
     const light = color.getHSL({ h: 0, s: 0, l: 0 }).l > 0.4
     const housing = own(new THREE.MeshStandardMaterial({ color, roughness: 0.55, metalness: 0.05 }))
-    const screen = own(new THREE.MeshStandardMaterial({ color: '#3c6e97', roughness: 0.5, emissive: '#1c3a54', emissiveIntensity: 0.6 }))
+    this.screen = own(new THREE.MeshBasicMaterial({ toneMapped: false }))
     const metal = own(new THREE.MeshStandardMaterial({ color: light ? '#b9bcc1' : '#3a3c41', roughness: 0.5, metalness: 0.2 }))
     const mesh = (geometry: THREE.BufferGeometry, material: THREE.Material) => {
       const m = new THREE.Mesh(geometry, material)
@@ -35,7 +36,7 @@ export class MonitorView {
       return m
     }
 
-    this.turn.add(mesh(own(bodyGeometry(spec)), housing), mesh(own(screenGeometry(spec)), screen))
+    this.turn.add(mesh(own(bodyGeometry(spec)), housing), mesh(own(screenGeometry(spec)), this.screen))
     this.turn.add(new THREE.LineLoop(own(screenEdgeGeometry(spec)), own(new THREE.LineBasicMaterial({ color: light ? '#6d7177' : '#70757d' }))))
     this.outline = new THREE.Mesh(own(outlineGeometry(spec, 5)), own(new THREE.MeshBasicMaterial({ color: '#1f6feb', side: THREE.BackSide })))
     this.outline.visible = false
@@ -75,6 +76,15 @@ export class MonitorView {
     }
   }
 
-  setSelected(on: boolean) { this.outline.visible = on }
+  setPicture(texture: THREE.Texture) {
+    if (this.screen.map === texture) return
+    this.screen.map = texture
+    this.screen.needsUpdate = true
+  }
+
+  setOutline(color: string | null) {
+    this.outline.visible = color !== null
+    if (color) this.outline.material.color.set(color)
+  }
   dispose() { this.group.removeFromParent(); this.owned.forEach((o) => o.dispose()) }
 }

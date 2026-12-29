@@ -1,9 +1,12 @@
 import * as THREE from 'three'
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js'
-import { findMonitor, specOf, viewedSize } from '../core/geometry'
+import { bodyBounds, findMonitor, specOf, viewedSize } from '../core/geometry'
+import { formatLength, type Unit } from '../core/measure'
 import { layoutBounds } from '../core/placement'
-import type { Layout, MonitorState } from '../core/types'
-import type { Store } from '../state/store'
+import type { MonitorState, Vec3 } from '../core/types'
+import type { AppState, Store } from '../state/store'
+import { contentKey, drawContent } from './content'
+import { Annotations } from './Label'
 import { MonitorView } from './MonitorView'
 
 const RAD = Math.PI / 180
@@ -17,6 +20,9 @@ const MAX_POLAR = 90 * RAD
 const HANDLE_RADIUS = 150
 const DESK_THICKNESS = 26
 const FLOOR_Y = -730
+const EXPORT_WIDTH = 2560
+const SELECTED = '#1f6feb'
+const OVERLAP = '#d9480f'
 const LENS = 35
 /** Closer to what someone sees from a chair, where the usual lens would show only part of one screen. */
 const SEATED_LENS = 65
@@ -42,8 +48,10 @@ export class SceneView {
   private tween: { t0: number; from: [THREE.Vector3, THREE.Vector3]; to: [THREE.Vector3, THREE.Vector3]; lens: [number, number] } | null = null
   private pointer: { id: number; x: number; y: number; moved: boolean; hit: number | null; drag: Drag | null } | null = null
   private lastGoodView: { position: THREE.Vector3; target: THREE.Vector3 } | null = null
-  private drawnLayout: Layout | null = null
-  private drawnSelection: number | null = null
+  private drawn: AppState | null = null
+  private textures = new Map<string, THREE.Texture>()
+  private guides = new Annotations('#a3157f')
+  private dimensions = new Annotations('#1d2126')
   private cleanup: (() => void)[] = []
   /** Counts frames, to check that drawing stops when nothing changes. */
   frames = 0
@@ -93,6 +101,9 @@ export class SceneView {
     this.handle.visible = false
     this.scene.add(this.handle)
 
+    this.scene.add(this.guides.group, this.dimensions.group)
+    store.toPx = (a, b) => this.screenDistance(a, b)
+
     // Listen before OrbitControls does, so a monitor drag can switch the camera off first.
     const on = <K extends keyof HTMLElementEventMap>(type: K, fn: (e: HTMLElementEventMap[K]) => void) => {
       canvas.addEventListener(type, fn)
@@ -128,6 +139,9 @@ export class SceneView {
     this.cleanup.forEach((fn) => fn())
     this.controls.dispose()
     this.monitors.forEach((m) => m.dispose())
+    this.textures.forEach((t) => t.dispose())
+    this.guides.dispose()
+    this.dimensions.dispose()
     this.renderer.dispose()
     this.renderer.domElement.remove()
   }
@@ -149,9 +163,17 @@ export class SceneView {
       if (t === 1) { this.tween = null; this.controls.update() }
       this.invalidate()
     }
+    this.render()
+    this.frames++
+  }
+
+  private render() {
+    const scale = (at: THREE.Vector3) => this.mmPerPixel(at)
+    this.camera.updateMatrixWorld()
+    this.guides.resize(scale)
+    this.dimensions.resize(scale)
     if (this.handle.visible) this.knob.scale.setScalar(this.mmPerPixel(this.knob.getWorldPosition(new THREE.Vector3())) * 9)
     this.renderer.render(this.scene, this.camera)
-    this.frames++
   }
 
   private setLens(fov: number) {
@@ -164,6 +186,34 @@ export class SceneView {
     return (2 * Math.max(1, depth) * Math.tan((this.camera.fov * RAD) / 2)) / Math.max(1, this.host.clientHeight)
   }
 
+  private screenDistance(a: Vec3, b: Vec3) {
+    this.camera.updateMatrixWorld()
+    const p = new THREE.Vector3().copy(a).project(this.camera), q = new THREE.Vector3().copy(b).project(this.camera)
+    return Math.hypot(((p.x - q.x) / 2) * this.host.clientWidth, ((p.y - q.y) / 2) * this.host.clientHeight)
+  }
+
+  /** A PNG of the current view. Selection, handles, guides and warnings are left out (IMG-2). */
+  exportImage(): Promise<Blob> {
+    const w = Math.max(1, this.host.clientWidth), h = Math.max(1, this.host.clientHeight)
+    const ratio = this.renderer.getPixelRatio()
+    const handle = this.handle.visible
+    this.handle.visible = this.guides.group.visible = false
+    this.monitors.forEach((m) => m.setOutline(null))
+    this.renderer.setPixelRatio(1)
+    this.renderer.setSize(EXPORT_WIDTH, Math.round((EXPORT_WIDTH * h) / w), false)
+    this.render()
+    // toBlob copies the picture before it returns, so the view can be restored right away.
+    const blob = new Promise<Blob>((resolve, reject) =>
+      this.renderer.domElement.toBlob((b) => (b ? resolve(b) : reject(new Error('The image could not be created'))), 'image/png'))
+    this.renderer.setPixelRatio(ratio)
+    this.renderer.setSize(w, h)
+    this.handle.visible = handle
+    this.guides.group.visible = true
+    this.outlines()
+    this.render()
+    return blob
+  }
+
   private resize() {
     const w = Math.max(1, this.host.clientWidth), h = Math.max(1, this.host.clientHeight)
     this.renderer.setSize(w, h)
@@ -174,9 +224,12 @@ export class SceneView {
 
   /** Brings the scene in line with the store. */
   private sync() {
-    const { layout, selected } = this.store.get()
-    if (layout === this.drawnLayout && selected === this.drawnSelection) return
-    if (layout.desk !== this.drawnLayout?.desk) {
+    const state = this.store.get(), before = this.drawn
+    const { layout, selected } = state
+    const same = (...keys: (keyof AppState)[]) => before !== null && keys.every((k) => before[k] === state[k])
+    if (same('layout', 'selected', 'guides', 'dimensions', 'unit', 'viewOnly')) return
+    this.drawn = state
+    if (layout.desk !== before?.layout.desk) {
       const { width, depth } = layout.desk
       this.deskTop.scale.set(width, DESK_THICKNESS, depth)
       this.deskTop.position.y = -DESK_THICKNESS / 2
@@ -186,16 +239,14 @@ export class SceneView {
         leg.position.set((i % 2 ? 1 : -1) * (width / 2 - 60), -DESK_THICKNESS - h / 2, (i < 2 ? 1 : -1) * (depth / 2 - 60))
       })
     }
-    this.drawnLayout = layout
-    this.drawnSelection = selected
-
     for (const [uid, view] of this.monitors) {
       const m = findMonitor(layout, uid)
       if (m && specOf(this.store.catalog, m) === view.spec) continue
       view.dispose()
       this.monitors.delete(uid)
     }
-    for (const m of layout.monitors) {
+    const used = new Set<string>()
+    for (const [i, m] of layout.monitors.entries()) {
       let view = this.monitors.get(m.uid)
       if (!view) {
         view = new MonitorView(m.uid, specOf(this.store.catalog, m))
@@ -203,11 +254,28 @@ export class SceneView {
         this.scene.add(view.group)
       }
       view.update(m)
-      view.setSelected(m.uid === selected)
+      const key = contentKey(view.spec, m.orientation, m.content, i + 1)
+      used.add(key)
+      view.setPicture(this.texture(key, () => drawContent(view!.spec, m.orientation, m.content, i + 1)))
+    }
+    for (const [key, texture] of this.textures) {
+      if (used.has(key)) continue
+      texture.dispose()
+      this.textures.delete(key)
+    }
+    if (!same('layout', 'selected')) this.outlines()
+    if (!same('guides')) {
+      this.guides.clear()
+      state.guides.forEach((g) => this.guides.add(g.from, g.to, g.label))
+      if (state.guides.length) this.guides.finish()
+    }
+    if (!same('layout', 'dimensions', 'unit')) {
+      this.dimensions.clear()
+      if (state.dimensions && layout.monitors.length) this.drawDimensions(state.unit)
     }
 
     const m = selected === null ? undefined : findMonitor(layout, selected)
-    this.handle.visible = !!m
+    this.handle.visible = !!m && !state.viewOnly
     if (m) {
       const top = m.y + viewedSize(specOf(this.store.catalog, m), m.orientation).halfH + 35
       this.handle.position.set(m.x, top, m.z)
@@ -220,7 +288,75 @@ export class SceneView {
     this.invalidate()
   }
 
+  private texture(key: string, draw: () => HTMLCanvasElement) {
+    let t = this.textures.get(key)
+    if (!t) {
+      t = new THREE.CanvasTexture(draw())
+      t.colorSpace = THREE.SRGBColorSpace
+      t.anisotropy = Math.min(8, this.renderer.capabilities.getMaxAnisotropy())
+      this.textures.set(key, t)
+    }
+    return t
+  }
+
+  private outlines() {
+    const { selected } = this.store.get()
+    const overlapping = new Set(this.store.derived().warnings.flatMap((w) => (w.kind === 'overlap' ? [w.a, w.b] : [])))
+    for (const [uid, view] of this.monitors) view.setOutline(overlapping.has(uid) ? OVERLAP : uid === selected ? SELECTED : null)
+  }
+
+  private drawDimensions(unit: Unit) {
+    const { measurements: m } = this.store.derived()
+    const b = layoutBounds(this.store.catalog, this.store.get().layout)!
+    const z = b.maxZ, up = new THREE.Vector3(0, 18, 0), across = new THREE.Vector3(18, 0, 0)
+    const top = b.maxY + 110, side = b.maxX + 90
+    this.dimensions.add({ x: b.minX, y: top, z }, { x: b.maxX, y: top, z }, `Width ${formatLength(m.width, unit)}`, up)
+    this.dimensions.add({ x: side, y: 0, z }, { x: side, y: b.maxY, z }, `Height ${formatLength(m.height, unit)}`, across)
+    for (const g of m.gaps) {
+      const text = g.overlapping ? 'Overlapping' : `Gap ${formatLength(g.body, unit)}`
+      this.dimensions.add(g.from, g.to, text, g.kind === 'side' ? up : across)
+    }
+    this.dimensions.finish()
+  }
+
   /* ---------- Camera ---------- */
+
+  /** Moves the camera only if some part of these monitors is out of view. */
+  reveal(uids: number[]) {
+    const { layout } = this.store.get()
+    const points = uids.flatMap((uid) => {
+      const m = findMonitor(layout, uid)
+      if (!m) return []
+      const b = bodyBounds(specOf(this.store.catalog, m), m)
+      return [b.minX, b.maxX].flatMap((x) => [b.minY, b.maxY].flatMap((y) => [b.minZ, b.maxZ].map((z) => new THREE.Vector3(x, y, z))))
+    })
+    this.camera.updateMatrixWorld()
+    const visible = points.every((p) => {
+      const q = p.clone().project(this.camera)
+      return Math.abs(q.x) < 0.97 && Math.abs(q.y) < 0.97 && q.z < 1
+    })
+    if (visible || !points.length) return
+    const dir = this.camera.position.clone().sub(this.controls.target).normalize()
+    const target = new THREE.Box3().setFromPoints(points).getCenter(new THREE.Vector3())
+    this.moveCamera(target.clone().addScaledVector(dir, this.distanceToFit(points, target, dir) * 1.15), target, LENS, true)
+  }
+
+  /** Keyboard camera control, in degrees, a zoom factor and screen pixels. */
+  nudge(by: { azimuth?: number; elevation?: number; zoom?: number; panX?: number; panY?: number }) {
+    if (this.tween) return
+    this.resetLimits()
+    const { target } = this.controls
+    const s = new THREE.Spherical().setFromVector3(this.camera.position.clone().sub(target))
+    s.theta = Math.min(MAX_AZIMUTH, Math.max(-MAX_AZIMUTH, s.theta + (by.azimuth ?? 0) * RAD))
+    s.phi = Math.min(MAX_POLAR, Math.max(MIN_POLAR, s.phi - (by.elevation ?? 0) * RAD))
+    s.radius = Math.min(this.controls.maxDistance, Math.max(this.controls.minDistance, s.radius * (by.zoom ?? 1)))
+    const mm = this.mmPerPixel(target)
+    target.addScaledVector(new THREE.Vector3().setFromMatrixColumn(this.camera.matrix, 0), (by.panX ?? 0) * mm)
+    target.addScaledVector(new THREE.Vector3().setFromMatrixColumn(this.camera.matrix, 1), (by.panY ?? 0) * mm)
+    this.camera.position.setFromSpherical(s).add(target)
+    this.controls.update()
+    this.invalidate()
+  }
 
   private resetLimits() {
     this.controls.minAzimuthAngle = -MAX_AZIMUTH
@@ -254,7 +390,7 @@ export class SceneView {
   }
 
   setView(preset: Preset, animate = true) {
-    const { layout } = this.store.get()
+    const { layout, dimensions } = this.store.get()
     const bounds = layoutBounds(this.store.catalog, layout)
     const w = layout.desk.width / 2, d = layout.desk.depth / 2
     const points: THREE.Vector3[] = []
@@ -263,9 +399,9 @@ export class SceneView {
     }
     addBox(-w, w, 0, 0, -d, d)
     if (bounds) addBox(bounds.minX, bounds.maxX, bounds.minY, bounds.maxY, bounds.minZ, bounds.maxZ)
-    else if (preset !== 'Top') addBox(-w, w, 0, 450, -d, 0) // Room for the first monitor.
+    if (bounds && dimensions) addBox(bounds.minX, bounds.maxX + 260, bounds.maxY, bounds.maxY + 140, bounds.maxZ, bounds.maxZ)
+    if (!bounds && preset !== 'Top') addBox(-w, w, 0, 450, -d, 0) // Room for the first monitor.
 
-    const from: [THREE.Vector3, THREE.Vector3] = [this.camera.position.clone(), this.controls.target.clone()]
     let position: THREE.Vector3, target: THREE.Vector3
     if (preset === 'Seated') {
       position = new THREE.Vector3(0, 450, d + 150)
@@ -274,7 +410,7 @@ export class SceneView {
         : new THREE.Vector3(0, 250, 0)
     } else {
       let dir: THREE.Vector3
-      if (preset === 'Fit') dir = from[0].clone().sub(from[1]).normalize()
+      if (preset === 'Fit') dir = this.camera.position.clone().sub(this.controls.target).normalize()
       else {
         const [azimuth, elevation] = { Perspective: [24, 20], Front: [0, 0], Top: [0, 85] }[preset]
         dir = new THREE.Vector3(Math.sin(azimuth * RAD) * Math.cos(elevation * RAD), Math.sin(elevation * RAD), Math.cos(azimuth * RAD) * Math.cos(elevation * RAD))
@@ -285,7 +421,11 @@ export class SceneView {
       position = target.clone().addScaledVector(dir, this.distanceToFit(points, target, dir))
     }
 
-    const lens = preset === 'Seated' ? SEATED_LENS : LENS
+    this.moveCamera(position, target, preset === 'Seated' ? SEATED_LENS : LENS, animate)
+  }
+
+  private moveCamera(position: THREE.Vector3, target: THREE.Vector3, lens: number, animate: boolean) {
+    const from: [THREE.Vector3, THREE.Vector3] = [this.camera.position.clone(), this.controls.target.clone()]
     // Seated may need to look up or sideways past the orbit limits. They apply again on the next orbit.
     const s = new THREE.Spherical().setFromVector3(position.clone().sub(target))
     this.controls.maxPolarAngle = Math.max(MAX_POLAR, s.phi)
@@ -345,9 +485,13 @@ export class SceneView {
   private onDown = (e: PointerEvent) => {
     if (e.button !== 0 || this.pointer) return
     this.host.focus({ preventScroll: true })
-    const { layout, selected } = this.store.get()
+    const { layout, selected, viewOnly } = this.store.get()
     this.pointer = { id: e.pointerId, x: e.clientX, y: e.clientY, moved: false, hit: null, drag: null }
 
+    if (viewOnly) {
+      this.pointer.hit = this.pick(e)?.uid ?? null
+      return
+    }
     if (selected !== null && this.overKnob(e)) {
       const m = findMonitor(layout, selected)!
       const center = this.handle.position.clone()
@@ -404,7 +548,9 @@ export class SceneView {
       const at = ray.intersectPlane(drag.plane, new THREE.Vector3())
       if (!at) return
       const d = at.sub(drag.from)
-      this.store.move(drag.uid, { x: drag.start.x + d.x, y: drag.vertical ? drag.start.y + d.y : drag.start.y, z: drag.start.z })
+      this.store.drag(drag.uid,
+        { x: drag.start.x + d.x, y: drag.vertical ? drag.start.y + d.y : drag.start.y, z: drag.start.z },
+        { x: true, y: drag.vertical }, !e.altKey)
     } else {
       let turned: number
       if (drag.plane) {

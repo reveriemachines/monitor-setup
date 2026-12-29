@@ -1,8 +1,10 @@
 import { useSyncExternalStore } from 'react'
 import { findMonitor, specOf } from '../core/geometry'
-import { defaultUnit, type Unit } from '../core/measure'
+import { defaultUnit, measure, type Measurements, type Unit } from '../core/measure'
+import { findOverlaps, findStandWarnings, type Warning } from '../core/overlap'
 import * as place from '../core/placement'
-import type { Catalog, Desk, Layout, Mode } from '../core/types'
+import { snapMonitor, type Guide } from '../core/snapping'
+import type { Catalog, Desk, Layout, Mode, Vec3 } from '../core/types'
 
 const HISTORY = 100
 
@@ -11,6 +13,12 @@ export interface AppState {
   readonly selected: number | null
   readonly unit: Unit
   readonly message: { text: string; key: number } | null
+  readonly snapping: boolean
+  readonly dimensions: boolean
+  /** Guide lines for the snaps that hold right now. */
+  readonly guides: readonly Guide[]
+  /** Small screens can look at a layout but not change it. */
+  readonly viewOnly: boolean
   readonly canUndo: boolean
   readonly canRedo: boolean
 }
@@ -26,9 +34,13 @@ export class Store {
   /** Consecutive turns of one monitor are calculated from where the first began. */
   private turn: { uid: number; start: Layout; last: Layout } | null = null
   private messageKey = 0
+  private derivedFor: Layout | null = null
+  private derivedValue: { warnings: Warning[]; measurements: Measurements } | null = null
+  /** Screen distance between two positions. The scene sets this, so snapping can follow the zoom level. */
+  toPx: (from: Vec3, to: Vec3) => number = () => 0
 
   constructor(readonly catalog: Catalog, layout: Layout = place.emptyLayout()) {
-    this.state = { layout, selected: null, unit: defaultUnit(navigator.language), message: null, canUndo: false, canRedo: false }
+    this.state = { layout, selected: null, unit: defaultUnit(navigator.language), message: null, snapping: true, dimensions: false, guides: [], viewOnly: false, canUndo: false, canRedo: false }
   }
 
   get = () => this.state
@@ -41,6 +53,20 @@ export class Store {
     this.listeners.forEach((fn) => fn())
   }
 
+  /** Warnings and measurements, worked out once per layout. */
+  derived() {
+    const { layout } = this.state
+    if (this.derivedFor !== layout || !this.derivedValue) {
+      const overlaps = findOverlaps(this.catalog, layout)
+      this.derivedFor = layout
+      this.derivedValue = {
+        warnings: [...overlaps, ...findStandWarnings(this.catalog, layout)],
+        measurements: measure(this.catalog, layout, overlaps),
+      }
+    }
+    return this.derivedValue
+  }
+
   private record(before: Layout) {
     this.past = [...this.past, before].slice(-HISTORY)
     this.future = []
@@ -48,6 +74,7 @@ export class Store {
 
   /** Applies a layout change as one undo step, or as part of the current drag. */
   private apply(change: place.Change, extra: Partial<AppState> = {}) {
+    if (this.state.viewOnly) return
     if (change.message) extra = { ...extra, message: { text: change.message, key: ++this.messageKey } }
     if (change.layout !== this.state.layout) {
       if (!this.gestureStart) this.record(this.state.layout)
@@ -63,11 +90,12 @@ export class Store {
     if (!start) return
     this.gestureStart = null
     if (JSON.stringify(start) !== JSON.stringify(this.state.layout)) this.record(start)
-    this.set({})
+    this.set({ guides: [] })
   }
 
   undo() {
     this.end()
+    if (this.state.viewOnly) return
     const layout = this.past.pop()
     if (!layout) return
     this.future.push(this.state.layout)
@@ -75,6 +103,7 @@ export class Store {
   }
   redo() {
     this.end()
+    if (this.state.viewOnly) return
     const layout = this.future.pop()
     if (!layout) return
     this.past.push(this.state.layout)
@@ -84,6 +113,18 @@ export class Store {
   select(uid: number | null) { if (uid !== this.state.selected) this.set({ selected: uid }) }
   dismissMessage(key: number) { if (this.state.message?.key === key) this.set({ message: null }) }
   setUnit(unit: Unit) { this.set({ unit }) }
+  setSnapping(snapping: boolean) { this.set({ snapping }) }
+  setDimensions(dimensions: boolean) { this.set({ dimensions }) }
+  setViewOnly(viewOnly: boolean) { if (viewOnly !== this.state.viewOnly) { this.end(); this.set({ viewOnly }) } }
+  say(text: string) { this.set({ message: { text, key: ++this.messageKey } }) }
+
+  /** Replaces everything, for opening a link. */
+  load(layout: Layout) {
+    this.gestureStart = null
+    this.past = []
+    this.future = []
+    this.set({ layout, selected: null, guides: [] })
+  }
 
   add(catalogId: string) {
     this.end()
@@ -102,6 +143,13 @@ export class Store {
   move(uid: number, to: { x?: number; y?: number; z?: number }) {
     this.apply({ layout: place.moveMonitor(this.catalog, this.state.layout, uid, to) })
   }
+  /** Moves during a drag, and snaps along the axes the drag controls. */
+  drag(uid: number, to: { x?: number; y?: number; z?: number }, axes: { x: boolean; y: boolean }, snap: boolean) {
+    const moved = place.moveMonitor(this.catalog, this.state.layout, uid, to)
+    const r = snap && this.state.snapping ? snapMonitor(this.catalog, moved, uid, axes, this.toPx) : { layout: moved, guides: [] }
+    this.apply({ layout: r.layout }, r.guides.length || this.state.guides.length ? { guides: r.guides } : {})
+  }
+  setContent(content: string, uid?: number) { this.apply({ layout: place.setContent(this.state.layout, content, uid) }) }
   setAngle(uid: number, angle: number) {
     const now = this.state.layout
     if (this.turn?.uid !== uid || this.turn.last !== now) this.turn = { uid, start: now, last: now }

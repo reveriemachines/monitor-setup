@@ -1,6 +1,6 @@
 import { bodyBounds, frontProfile, isPortrait, rotate, specOf, toWorld, viewedBezel, viewedSize } from './geometry'
 import { calculatedSize } from './catalog'
-import { findOverlaps } from './overlap'
+import { findOverlaps, type OverlapWarning } from './overlap'
 import { layoutBounds } from './placement'
 import type { Catalog, Layout, MonitorSpec, MonitorState, Side, Vec3 } from './types'
 
@@ -93,7 +93,7 @@ function edgeGap(a: Vec3[], b: Vec3[]) {
   return best
 }
 
-export function measure(catalog: Catalog, layout: Layout): Measurements {
+export function measure(catalog: Catalog, layout: Layout, overlaps = findOverlaps(catalog, layout)): Measurements {
   const all = layoutBounds(catalog, layout)
   if (!all) return { width: 0, height: 0, overhangLeft: 0, overhangRight: 0, gaps: [] }
   const half = layout.desk.width / 2
@@ -102,19 +102,19 @@ export function measure(catalog: Catalog, layout: Layout): Measurements {
     height: all.maxY,
     overhangLeft: Math.max(0, -half - all.minX),
     overhangRight: Math.max(0, all.maxX - half),
-    gaps: findGaps(catalog, layout),
+    gaps: findGaps(catalog, layout, overlaps),
   }
 }
 
 export const heightOffDesk = (catalog: Catalog, m: MonitorState) => bodyBounds(specOf(catalog, m), m).minY
 
-export function findGaps(catalog: Catalog, layout: Layout): Gap[] {
+export function findGaps(catalog: Catalog, layout: Layout, found: OverlapWarning[] = findOverlaps(catalog, layout)): Gap[] {
   const list = layout.monitors.map((m) => {
     const spec = specOf(catalog, m)
     return { m, spec, b: bodyBounds(spec, m), v: viewedSize(spec, m.orientation), right: rotate({ x: 1, y: 0, z: 0 }, { angle: m.angle, tilt: 0, orientation: 0 }) }
   })
   type Item = (typeof list)[number]
-  const overlaps = new Set(findOverlaps(catalog, layout).map((o) => `${o.a}-${o.b}`))
+  const overlaps = new Set(found.map((o) => `${o.a}-${o.b}`))
   const overlapping = (p: Item, q: Item) => overlaps.has(`${p.m.uid}-${q.m.uid}`) || overlaps.has(`${q.m.uid}-${p.m.uid}`)
   const shared = (lo1: number, hi1: number, lo2: number, hi2: number) => Math.min(hi1, hi2) - Math.max(lo1, lo2)
   const gaps: Gap[] = []

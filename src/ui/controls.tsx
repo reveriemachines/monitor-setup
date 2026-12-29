@@ -10,7 +10,8 @@ interface SliderProps {
   /** Arrow-key step. Page Up and Page Down move ten steps. */
   step?: number
   format: (v: number) => string
-  onChange: (v: number) => void
+  /** `dragged` is false for key presses, which must be able to step off a snap. */
+  onChange: (v: number, dragged: boolean) => void
   ends?: [string, string]
 }
 
@@ -36,14 +37,14 @@ export function Slider({ store, label, value, min, max, step = 1, format, onChan
         onChange={(e) => {
           store.begin()
           const v = Number(e.target.value)
-          onChange(v <= min || v >= max ? v : Math.round(v / step) * step)
+          onChange(v <= min || v >= max ? v : Math.round(v / step) * step, true)
         }}
         onKeyDown={(e) => {
           const by = { ArrowRight: step, ArrowUp: step, ArrowLeft: -step, ArrowDown: -step, PageUp: step * 10, PageDown: -step * 10 }[e.key]
           const to = by !== undefined ? value + by : e.key === 'Home' ? min : e.key === 'End' ? max : undefined
           if (to === undefined || e.altKey || e.ctrlKey || e.metaKey) return
           e.preventDefault()
-          onChange(Math.min(max, Math.max(min, to)))
+          onChange(Math.min(max, Math.max(min, to)), false)
         }}
       />
       {ends && <div className="ends" aria-hidden="true"><span>{ends[0]}</span><span>{ends[1]}</span></div>}
