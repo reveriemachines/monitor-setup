@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { brands, calculatedSize, loadCatalog, searchCatalog, type CatalogFilter } from '../src/core/catalog'
+import { brands, calculatedSize, loadCatalog, searchCatalog, vesaText, type CatalogFilter } from '../src/core/catalog'
 import { bodyBounds, sideEdge, specOf, toWorld } from '../src/core/geometry'
 import { backDepth, backShape, basePieces, bodySolids, standColumn } from '../src/core/shape'
 import { decodeLayout, encodeLayout } from '../src/core/link'
@@ -33,21 +33,51 @@ describe('catalog', () => {
     }
     expect(loadCatalog([null, 3, 'x']).problems).toHaveLength(3)
   })
+  it('requires every real monitor to have a VESA pattern stated by its maker', () => {
+    // A new brand needs its own site added here. Shops and review sites never belong in this list.
+    const makerSites: Record<string, string[]> = {
+      Dell: ['dell.com'], Apple: ['apple.com'], LG: ['lg.com'], Samsung: ['samsung.com'], ASUS: ['asus.com'], BenQ: ['benq.com'],
+      Gigabyte: ['gigabyte.com'], MSI: ['msi.com'], AOC: ['aoc.com'], ViewSonic: ['viewsonic.com'], Lenovo: ['lenovo.com'],
+      EIZO: ['eizoglobal.com', 'eizo.de'], HP: ['hp.com'], Philips: ['philips.com'],
+    }
+    // In the catalog before the rule. Never add to this list: leave the monitor out instead.
+    const unconfirmed = ['samsung-smart-m8-m80b', 'hp-z24f-g3']
+    for (const e of rawCatalog().filter((m) => !m.placeholder)) {
+      const host = new URL(e.vesa.source).hostname
+      expect((makerSites[e.brand] ?? []).some((s) => host === s || host.endsWith(`.${s}`)), `${e.id}: ${host} is not the maker's site`).toBe(true)
+      expect(e.vesa.patternsMm.length > 0, e.id).toBe(!unconfirmed.includes(e.id))
+    }
+    const cases: [string, (e: any) => void][] = [
+      ['missing field vesa', (e) => delete e.vesa],
+      ['vesa.patternsMm', (e) => (e.vesa.patternsMm = '100x100')],
+      ['vesa.source', (e) => delete e.vesa.source],
+      ['vesa.note', (e) => (e.vesa = { patternsMm: [], source: e.vesa.source })],
+    ]
+    for (const [reason, edit] of cases) {
+      const real = rawCatalog().find((m) => m.id === 'dell-u2723qe')!
+      edit(real)
+      expect(loadCatalog([real]).problems[0]?.reason).toContain(reason)
+    }
+    expect(vesaText(catalog.get('msi-mag-274qrf-qd-e2')!)).toBe('75 × 75 mm')
+    expect(vesaText(catalog.get('lenovo-thinkvision-p49w-30')!)).toBe('100 × 100 or 200 × 100 mm')
+    expect(vesaText(catalog.get('samsung-smart-m8-m80b')!)).toBe('not confirmed')
+    expect(searchCatalog(catalog, 'vesa 75x75').map((s) => s.id)).toEqual(['msi-mag-274qrf-qd-e2', 'msi-mag-274upf'])
+  })
   it('searches name, size and resolution, sorted by diagonal', () => {
     const starter = loadCatalog(rawCatalog().filter((e) => e.placeholder)).catalog
     expect(searchCatalog(starter, '').map((s) => s.diagonalIn)).toEqual([23.8, 24.1, 27, 27, 27, 27.6, 31.5, 34, 37.5, 49])
     expect(searchCatalog(starter, '3840x2160')).toHaveLength(2)
     expect(searchCatalog(starter, '31.5')[0].id).toBe('generic-32-4k')
     expect(searchCatalog(starter, 'ULTRAWIDE')).toHaveLength(3)
-    expect(searchCatalog(catalog, 'dell 3840x2160').map((s) => s.id)).toEqual(['dell-p2723qe', 'dell-u2723qe', 'dell-u3223qe', 'dell-aw3225qf'])
+    expect(searchCatalog(catalog, 'dell 3840x2160').map((s) => s.id)).toEqual(['dell-aw2725q', 'dell-p2723qe', 'dell-u2723qe', 'dell-u2725qe', 'dell-u3223qe', 'dell-u3225qe', 'dell-aw3225qf'])
   })
   it('filters by brand, diagonal, screen width and screen height', () => {
     const ids = (f: CatalogFilter, q = '') => searchCatalog(catalog, q, f).map((s) => s.id)
     expect(brands(catalog)).toContain('BenQ')
     for (const s of searchCatalog(catalog, '', { brand: 'LG' })) expect(s.brand).toBe('LG')
-    // 26.5 and 27 inch screens are both sold as 27, but 27.6 is a 28.
+    // 26.5, 26.7 and 27 inch screens are all sold as 27, but 27.6 is a 28.
     const d = searchCatalog(catalog, '', { diagonalIn: [27, 27] }).map((s) => s.diagonalIn)
-    expect(new Set(d)).toEqual(new Set([26.5, 27]))
+    expect(new Set(d)).toEqual(new Set([26.5, 26.7, 27]))
     expect(ids({ diagonalIn: [31.5, 31.5] })).toContain('benq-pd3220u')
     for (const s of searchCatalog(catalog, '', { widthMm: [600, 800], heightMm: [null, 340] })) {
       expect(s.activeWidthMm).toBeGreaterThan(598)
@@ -56,7 +86,7 @@ describe('catalog', () => {
     }
     expect(ids({ brand: 'Samsung', widthMm: [1000, null] })).toEqual(['samsung-odyssey-g9-g95c', 'samsung-odyssey-neo-g9-g95nc'])
     expect(ids({ brand: 'Dell', diagonalIn: [34, null] }, 'oled')).toEqual([])
-    expect(ids({ brand: 'Dell', diagonalIn: [34, null] }, 'aw')).toEqual(['dell-aw3423dwf'])
+    expect(ids({ brand: 'Dell', diagonalIn: [34, null] }, 'aw')).toEqual(['dell-aw3423dwf', 'dell-aw3425dw'])
     expect(ids({ diagonalIn: [40, 30] })).toEqual([])
     const { brand: _, ...plain } = rawCatalog()[0]
     expect(brands(loadCatalog([plain]).catalog)).toEqual(['Other'])

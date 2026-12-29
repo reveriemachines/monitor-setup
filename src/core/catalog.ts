@@ -47,6 +47,16 @@ export function entryProblem(e: unknown): string | null {
   if (typeof e.placeholder !== 'boolean') return 'placeholder must be true or false'
   if (e.estimated !== undefined && !(Array.isArray(e.estimated) && e.estimated.every((t) => typeof t === 'string' && t)))
     return 'estimated must be a list of text'
+  if (!e.placeholder && e.vesa === undefined) return 'missing field vesa: a real monitor needs its VESA pattern and the maker page that states it'
+  if (e.vesa !== undefined) {
+    const v = e.vesa
+    if (!isObj(v)) return 'vesa must be an object'
+    if (!Array.isArray(v.patternsMm) || !v.patternsMm.every((p) => Array.isArray(p) && p.length === 2 && p.every((n) => isNum(n) && n > 0)))
+      return 'vesa.patternsMm must be a list of width and height pairs'
+    if (typeof v.source !== 'string' || !/^https:\/\/\S+$/.test(v.source)) return "vesa.source must be a link to the maker's page"
+    if (v.note !== undefined && (typeof v.note !== 'string' || !v.note)) return 'vesa.note must be text'
+    if (!v.patternsMm.length && !v.note) return 'vesa.note must say why no pattern is confirmed'
+  }
   if (typeof e.bodyColor !== 'string' || !/^#[0-9a-f]{6}$/i.test(e.bodyColor)) return 'bodyColor must look like #1b1b1d'
   if (!Array.isArray(e.resolution) || e.resolution.length !== 2 || !e.resolution.every((n) => Number.isInteger(n) && n > 0))
     return 'resolution must be two positive whole numbers'
@@ -131,6 +141,9 @@ export function loadCatalog(raw: unknown): { catalog: Catalog; problems: Catalog
 export type Range = readonly [number | null, number | null]
 export interface CatalogFilter { brand?: string; diagonalIn?: Range; widthMm?: Range; heightMm?: Range }
 
+/** The mounting pattern in words, or null for placeholders. */
+export const vesaText = ({ vesa }: MonitorSpec) => (vesa ? vesa.patternsMm.map(([w, h]) => `${w} × ${h}`).join(' or ') + (vesa.patternsMm.length ? ' mm' : 'not confirmed') : null)
+
 export const brandOf = (s: MonitorSpec) => s.brand ?? 'Other'
 export const brands = (catalog: Catalog) => [...new Set([...catalog.values()].map(brandOf))].sort((a, b) => a.localeCompare(b))
 
@@ -146,7 +159,7 @@ export function searchCatalog(catalog: Catalog, query: string, filter: CatalogFi
     .filter((s) => {
       if (filter.brand && brandOf(s) !== filter.brand) return false
       if (!diagonalFits(s.diagonalIn, filter.diagonalIn) || !within(s.activeWidthMm, filter.widthMm, SHOWN_MM) || !within(s.activeHeightMm, filter.heightMm, SHOWN_MM)) return false
-      const text = `${brandOf(s)} ${s.name} ${s.diagonalIn}" ${s.diagonalIn}in ${s.diagonalIn}-inch ${s.resolution.join('x')} ${s.resolution.join(' x ')} ${s.curveRadiusMm ? 'curved' : 'flat'}`.toLowerCase()
+      const text = `${brandOf(s)} ${s.name} ${s.diagonalIn}" ${s.diagonalIn}in ${s.diagonalIn}-inch ${s.resolution.join('x')} ${s.resolution.join(' x ')} ${s.curveRadiusMm ? 'curved' : 'flat'} ${s.vesa?.patternsMm.map(([w, h]) => `vesa ${w}x${h} ${w} x ${h}`).join(' ') ?? ''}`.toLowerCase()
       return words.every((w) => text.includes(w))
     })
     .sort((a, b) => a.diagonalIn - b.diagonalIn || a.name.localeCompare(b.name))

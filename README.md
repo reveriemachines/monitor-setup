@@ -25,6 +25,7 @@ Pick monitors, arrange them on a to-scale 3D desk, and share the result. It is a
 ## Structure
 
 - `public/catalog.json`: the monitor catalog. To add a monitor, add an entry, with a `brand` so the filter finds it. IDs are permanent because share links use them. For a real model, set `placeholder` to `false`, list any unpublished parts in `estimated`, and record the source in `docs/monitor-sources.md`.
+  - **VESA rule:** every real monitor needs a `vesa` entry with its mounting pattern and a link to the maker's own page that states it. Never guess it or take it from a shop or review. If the maker doesn't state it, don't add the monitor. The app leaves out real monitors without this entry, and the tests reject links outside the maker's site.
 - `src/core/`: catalog checks, geometry, placement, snapping, overlap, measurements and links. Plain functions, with no 3D or interface code.
 - `src/state/`: the layout, selection, undo, redo and the address bar.
 - `src/scene/`: the 3D scene, room, camera, dragging, screen content, catalog pictures and image export.
@@ -44,7 +45,7 @@ Pick monitors, arrange them on a to-scale 3D desk, and share the result. It is a
 
 ## Finding a monitor
 
-Text search covers brand, name, size and resolution. The filters below it narrow the list by brand, diagonal, screen width and screen height. Width and height are the visible screen, not the outer case, and use the unit chosen in the toolbar. Diagonals also match their rounded size, so 27 finds 26.5-inch screens.
+Text search covers brand, name, size, resolution and VESA pattern, such as `vesa 75x75`. The filters below it narrow the list by brand, diagonal, screen width and screen height. Width and height are the visible screen, not the outer case, and use the unit chosen in the toolbar. Diagonals also match their rounded size, so 27 finds 26.5-inch screens.
 
 ## Hosting on GitHub Pages
 

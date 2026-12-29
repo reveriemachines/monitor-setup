@@ -128,11 +128,11 @@ test('filters the catalog by brand, diagonal and screen size', async ({ page }) 
   await page.getByLabel('Diagonal from, in').fill('32')
   await page.getByLabel('Screen width from, cm').fill('75')
   await page.getByLabel('Screen height to, cm').fill('33.8')
-  await expect(rows).toHaveCount(2) // AW3423DWF and U3425WE
+  await expect(rows).toHaveCount(3) // AW3423DWF, AW3425DW and U3425WE
   // Typed sizes follow the unit switch, and typing never moves a monitor or triggers a shortcut.
   await run(page, `store.setUnit('in')`)
   await expect(page.getByLabel('Screen width from, in')).toHaveValue('29.5')
-  await expect(rows).toHaveCount(2)
+  await expect(rows).toHaveCount(3)
   await page.getByLabel('Diagonal to, in').fill('20')
   await expect(page.getByText('No monitors match.')).toBeVisible()
   await page.getByRole('button', { name: 'Clear filters' }).click()

@@ -51,12 +51,24 @@ export interface BackSpec {
   hub?: { diameterMm: number; tipDiameterMm: number; fromMm: number }
 }
 
+/** Mounting holes, as stated by the monitor's maker. Never guessed. */
+export interface VesaSpec {
+  /** Width and height of each hole pattern. Empty when the maker's pages don't confirm one. */
+  patternsMm: [number, number][]
+  /** The maker's page or document that states it. */
+  source: string
+  /** Extra parts needed, or why nothing is confirmed. Required when there are no patterns. */
+  note?: string
+}
+
 export interface MonitorSpec {
   id: string
   name: string
   /** Used by the brand filter. Entries without one are listed under "Other". */
   brand?: string
   placeholder: boolean
+  /** Required on real models. Placeholders have none. */
+  vesa?: VesaSpec
   /** Parts of a real model whose sizes the maker doesn't publish, in plain words. */
   estimated?: string[]
   diagonalIn: number

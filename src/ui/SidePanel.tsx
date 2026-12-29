@@ -2,6 +2,7 @@ import { CONTENT } from '../core/content'
 import { findMonitor, specOf } from '../core/geometry'
 import { DESK, MAX_ANGLE, MAX_MONITORS, MAX_Z } from '../core/limits'
 import { formatLength, heightOffDesk } from '../core/measure'
+import { vesaText } from '../core/catalog'
 import { heightRange, rotateBlocked, tiltRange } from '../core/placement'
 import { TOPS, topName } from '../core/tops'
 import type { MonitorState } from '../core/types'
@@ -101,6 +102,7 @@ function MonitorPanel({ store, m }: { store: Store; m: MonitorState }) {
       <p className="dims">
         {size(spec.outerWidthMm)} × {size(spec.outerHeightMm)}
         {spec.placeholder && <span className="approx">Approximate size</span>}
+        {spec.vesa && <span className="vesa">VESA mount: {vesaText(spec)}{spec.vesa.note && `. ${spec.vesa.note}`} <a href={spec.vesa.source} target="_blank" rel="noreferrer">Source<span className="sr-only"> for the VESA pattern (opens the maker's site)</span></a></span>}
         {!!spec.estimated?.length && <span className="approx">Estimated: {spec.estimated.join(', ')}</span>}
       </p>
       <WarningCount store={store} />
