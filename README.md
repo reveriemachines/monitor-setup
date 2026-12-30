@@ -69,6 +69,7 @@ Text search covers brand, name, size, resolution and VESA pattern, such as `vesa
 - Arrow keys and typed values move the height past a snap. Only dragging the slider snaps.
 - Every slider's number can be clicked to type an exact value. This replaces UI-1's "no typed number fields". Enter applies it, Escape cancels, and a value past the slider's end stops at that end. Negative means back, left or down, and `8 back` or `30 cm` also work.
 - Desk size is kept to the millimeter, so typed sizes stay exact. Its sliders still move in 10 mm steps (SCENE-1).
+- The desk goes up to 3,000 × 1,200 mm, the size of a large dining table, instead of 2,400 × 1,000 mm (SCENE-1).
 - The Seated view uses a wider lens than the other views.
 - With nothing selected, the arrow keys turn the camera and Shift with an arrow key pans. Plus and minus zoom at any time.
 - Duplicating keeps the height as well as the other settings.

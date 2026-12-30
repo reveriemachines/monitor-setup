@@ -4,11 +4,11 @@ import type { TopId } from '../core/tops'
 import { clouds, seeded, type Paint } from './room'
 
 /** The picture covers the largest desk, so a pattern keeps its real size when the desk is resized. */
-const W = 2048, H = Math.round((W * DESK.maxDepth) / DESK.maxWidth)
+const W = 2560, H = Math.round((W * DESK.maxDepth) / DESK.maxWidth)
 
 /** Boards glued side by side, with grain along the width of the desk. */
 const wood = (hue: number, saturation: number, light: number, grain: string, strength: number): Paint => (c, w, h, random) => {
-  const boards = 7, bh = h / boards
+  const boards = 8, bh = h / boards
   for (let i = 0; i < boards; i++) {
     c.save()
     c.beginPath()

@@ -2,7 +2,7 @@ import { TOPS } from './tops'
 import type { Desk } from './types'
 
 export const MAX_MONITORS = 8
-export const DESK = { minWidth: 800, maxWidth: 2400, minDepth: 500, maxDepth: 1000, step: 10 } as const
+export const DESK = { minWidth: 800, maxWidth: 3000, minDepth: 500, maxDepth: 1200, step: 10 } as const
 export const DEFAULT_DESK: Desk = { width: 1600, depth: 750, top: TOPS[0].id }
 export const MAX_X = 2000
 export const MAX_Z = 600

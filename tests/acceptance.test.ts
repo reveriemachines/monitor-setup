@@ -212,7 +212,7 @@ describe('acceptance tests', () => {
     })
     it('moves values into range', () => {
       const r = decode(`#v1_99999.1_${QHD}.s.999999.-5.-999999.400.-99.45.off`)
-      expect(r.layout.desk).toEqual({ width: 2400, depth: 500, top: 'oak' })
+      expect(r.layout.desk).toEqual({ width: 3000, depth: 500, top: 'oak' })
       expect(r.layout.monitors[0]).toMatchObject({ x: 2000, z: -600, angle: 90, tilt: -5 })
       expect([0, 90, 180, 270] as Orientation[]).toContain(r.layout.monitors[0].orientation)
     })

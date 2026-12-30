@@ -180,7 +180,7 @@ describe('placement', () => {
   })
   it('resizing the desk never moves a monitor', () => {
     const l = build(QHD, CHIN)
-    expect(setDesk(catalog, l, { width: 803.4, depth: 9999 })).toEqual({ desk: { width: 803, depth: 1000, top: 'oak' }, monitors: l.monitors })
+    expect(setDesk(catalog, l, { width: 803.4, depth: 9999 })).toEqual({ desk: { width: 803, depth: 1200, top: 'oak' }, monitors: l.monitors })
   })
   it('duplicates every setting', () => {
     const l = patch(build(QHD), 1, { tilt: 7, angle: 12, content: 'code', orientation: 90, y: 340 })
@@ -402,8 +402,8 @@ describe('desk arm', () => {
           () => moveMonitor(catalog, l, 1, { x: random(-2000, 2000) }), () => moveMonitor(catalog, l, 1, { y: random(0, 1800) }),
           () => moveMonitor(catalog, l, 1, { z: random(-600, 600) }), () => setAngle(catalog, l, 1, random(-90, 90)),
           () => setTilt(catalog, l, 1, random(-30, 30)), () => rotateMonitor(catalog, l, 1).layout,
-          () => setArm(catalog, l, 1, { length: random(200, 800) }), () => setArm(catalog, l, 1, { clampX: random(-1200, 1200) }),
-          () => setDesk(catalog, l, { width: random(800, 2400), depth: random(500, 1000) }),
+          () => setArm(catalog, l, 1, { length: random(200, 800) }), () => setArm(catalog, l, 1, { clampX: random(-1500, 1500) }),
+          () => setDesk(catalog, l, { width: random(800, 3000), depth: random(500, 1200) }),
         ][Math.floor(random(0, 9))]()
         const m = get(l, 1)
         expect(held(l), `${id} step ${i}`).toBe(true)
@@ -482,7 +482,7 @@ describe('shared desk arm', () => {
       l = [
         () => moveMonitor(catalog, l, uid, { x: random(-1500, 1500), y: random(0, 1200) }), () => moveMonitor(catalog, l, uid, { z: random(-600, 600) }),
         () => setAngle(catalog, l, uid, random(-90, 90)), () => setArm(catalog, l, uid, { length: random(200, 800) }),
-        () => setArm(catalog, l, uid, { clampX: random(-1200, 1200) }), () => setDesk(catalog, l, { width: random(800, 2400), depth: random(500, 1000) }),
+        () => setArm(catalog, l, uid, { clampX: random(-1500, 1500) }), () => setDesk(catalog, l, { width: random(800, 3000), depth: random(500, 1200) }),
         () => shareArm(catalog, l, uid, other).layout, () => shareArm(catalog, l, uid, null).layout,
         () => setMode(catalog, l, uid, (['stand', 'arm', 'arm', 'mount'] as const)[Math.floor(random(0, 4))]).layout, () => rotateMonitor(catalog, l, uid).layout,
       ][Math.floor(random(0, 10))]()
