@@ -505,3 +505,26 @@ describe('shared desk arm', () => {
     else expect.unreachable()
   })
 })
+
+describe('mount collisions', () => {
+  const pair = patch(patch(build(QHD, QHD), 1, { mode: 'mount' }), 2, { mode: 'mount', x: 0 })
+  it('detects a plate touching another body only beyond the overlap tolerance', () => {
+    // The first body ends at -185 and its plate ends at -197.
+    expect(findOverlaps(catalog, patch(pair, 2, { z: -196 }))).toEqual([])
+    expect(findOverlaps(catalog, patch(pair, 2, { z: -195 }))).toEqual([{ kind: 'overlap', a: 1, b: 2 }])
+  })
+  it('detects an arm crossing a second monitor behind the first', () => {
+    const l = patch(pair, 2, { z: -310 })
+    expect(findOverlaps(catalog, l)).toEqual([])
+    const armed = setMode(catalog, l, 1, 'arm').layout
+    expect(findOverlaps(catalog, armed)).toEqual([{ kind: 'overlap', a: 1, b: 2 }])
+    expect(findOverlaps(catalog, moveMonitor(catalog, armed, 2, { y: 900 }))).toEqual([])
+  })
+  it('allows intended contact at a shared post but flags independent clamps in the same place', () => {
+    const armed = setMode(catalog, build(QHD, QHD), 1, 'arm').layout
+    const shared = shareArm(catalog, armed, 1, 2).layout
+    expect(findOverlaps(catalog, shared)).toEqual([])
+    const separate = shared.monitors.map(m => ({ ...m, arm: { length: m.arm!.length, clampX: m.arm!.clampX } }))
+    expect(findOverlaps(catalog, { ...shared, monitors: separate })).toHaveLength(1)
+  })
+})

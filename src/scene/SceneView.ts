@@ -88,6 +88,7 @@ export class SceneView {
     const unitBox = new THREE.BoxGeometry(1, 1, 1)
     this.deskTop.castShadow = this.deskTop.receiveShadow = true
     this.legs = [0, 1, 2, 3].map(() => new THREE.Mesh(unitBox, steel))
+    this.cleanup.push(() => { unitBox.dispose(); steel.dispose() })
     this.desk.add(this.deskTop, ...this.legs)
     this.scene.add(this.desk)
 
@@ -99,6 +100,13 @@ export class SceneView {
     this.knob = new THREE.Mesh(new THREE.SphereGeometry(1, 24, 16), accent)
     const lineMaterial = new THREE.LineBasicMaterial({ color: '#1f6feb', depthTest: false, transparent: true, opacity: 0.8 })
     const arm = new THREE.Line(new THREE.BufferGeometry().setFromPoints([new THREE.Vector3(), new THREE.Vector3(0, 0, 1)]), lineMaterial)
+    this.cleanup.push(() => {
+      track.dispose()
+      arm.geometry.dispose()
+      this.knob.geometry.dispose()
+      accent.dispose()
+      lineMaterial.dispose()
+    })
     arm.name = 'arm'
     this.handle.add(new THREE.Line(track, lineMaterial), arm, this.knob)
     this.handle.traverse((o) => (o.renderOrder = 10))
@@ -106,7 +114,10 @@ export class SceneView {
     this.scene.add(this.handle)
 
     this.scene.add(this.guides.group, this.dimensions.group)
-    store.toPx = (a, b) => this.screenDistance(a, b)
+    const previous = store.toPx
+    const project: Store['toPx'] = (a, b) => this.screenDistance(a, b)
+    store.toPx = project
+    this.cleanup.push(() => { if (store.toPx === project) store.toPx = previous })
 
     // Listen before OrbitControls does, so a monitor drag can switch the camera off first.
     const on = <K extends keyof HTMLElementEventMap>(type: K, fn: (e: HTMLElementEventMap[K]) => void) => {
@@ -147,6 +158,7 @@ export class SceneView {
     this.arms.forEach((a) => a.dispose())
     this.textures.forEach((t) => t.dispose())
     this.room?.dispose()
+    this.sun.shadow.dispose()
     this.deskTop.geometry.dispose()
     this.deskTop.material.dispose()
     this.guides.dispose()
@@ -206,22 +218,25 @@ export class SceneView {
     const { w, h } = this.frameBox()
     const ratio = this.renderer.getPixelRatio()
     const handle = this.handle.visible
-    this.handle.visible = this.guides.group.visible = false
-    this.monitors.forEach((m) => m.setOutline(null))
-    this.renderer.setPixelRatio(1)
-    this.camera.clearViewOffset()
-    this.renderer.setSize(EXPORT_WIDTH, Math.round((EXPORT_WIDTH * h) / w), false)
-    this.render()
-    // toBlob copies the picture before it returns, so the view can be restored right away.
-    const blob = new Promise<Blob>((resolve, reject) =>
-      this.renderer.domElement.toBlob((b) => (b ? resolve(b) : reject(new Error('The image could not be created'))), 'image/png'))
-    this.renderer.setPixelRatio(ratio)
-    this.resize()
-    this.handle.visible = handle
-    this.guides.group.visible = true
-    this.outlines()
-    this.render()
-    return blob
+    const guides = this.guides.group.visible
+    try {
+      this.handle.visible = this.guides.group.visible = false
+      this.monitors.forEach((m) => m.setOutline(null))
+      this.renderer.setPixelRatio(1)
+      this.camera.clearViewOffset()
+      this.renderer.setSize(EXPORT_WIDTH, Math.round((EXPORT_WIDTH * h) / w), false)
+      this.render()
+      // toBlob snapshots the canvas synchronously, before encoding finishes.
+      return new Promise<Blob>((resolve, reject) =>
+        this.renderer.domElement.toBlob((b) => (b ? resolve(b) : reject(new Error('The image could not be created'))), 'image/png'))
+    } finally {
+      this.handle.visible = handle
+      this.guides.group.visible = guides
+      this.outlines()
+      this.renderer.setPixelRatio(ratio)
+      this.resize()
+      this.render()
+    }
   }
 
   /** The clear area in pixels, measured from the top left of the picture. */

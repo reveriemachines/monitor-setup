@@ -1,4 +1,5 @@
 import * as THREE from 'three'
+import { PLATE_MM, PLATE_WIDTH } from '../core/arm'
 import { standColumn } from '../core/shape'
 import type { MonitorSpec, MonitorState } from '../core/types'
 import { backGeometry, baseGeometry, bodyGeometry, hubGeometry, outlineGeometry, screenEdgeGeometry, screenGeometry } from './meshes'
@@ -47,8 +48,8 @@ export class MonitorView {
     this.turn.add(this.outline)
 
     this.plate = mesh(box, metal)
-    this.plate.scale.set(110, 110, 12)
-    this.plate.position.z = -spec.bodyDepthMm - 6
+    this.plate.scale.set(PLATE_WIDTH, PLATE_WIDTH, PLATE_MM)
+    this.plate.position.z = -spec.bodyDepthMm - PLATE_MM / 2
     this.turn.add(this.plate)
 
     if (spec.stand) {

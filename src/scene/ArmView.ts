@@ -1,5 +1,5 @@
 import * as THREE from 'three'
-import { armPose, LINK_STEP } from '../core/arm'
+import { armPose, CLAMP, LINK, LINK_STEP, POST_RADIUS } from '../core/arm'
 import type { Desk, MonitorSpec, MonitorState, Vec3 } from '../core/types'
 
 const box = new THREE.BoxGeometry(1, 1, 1)
@@ -7,8 +7,6 @@ const tube = new THREE.CylinderGeometry(1, 1, 1, 32)
 const metal = new THREE.MeshStandardMaterial({ color: '#34363b', roughness: 0.45, metalness: 0.3 })
 const joint = new THREE.MeshStandardMaterial({ color: '#4c4f56', roughness: 0.4, metalness: 0.35 })
 const UP = new THREE.Vector3(0, 1, 0)
-const POST_RADIUS = 17
-const LINK = { width: 44, height: 26 }
 
 /** A link with rounded ends, one unit long along z, seen from above. */
 const link = (() => {
@@ -56,7 +54,7 @@ export class ArmView {
       return m
     }
     // The post stands 45 mm in from the back edge. The clamp wraps around that edge.
-    block(90, 10, 100, 5, -5)
+    block(CLAMP.width, CLAMP.height, CLAMP.depth, CLAMP.height / 2, CLAMP.offset)
     block(70, deskThickness + 60, 8, 10 - (deskThickness + 60) / 2, -51)
     block(70, 8, 60, -deskThickness - 46, -25)
     round(this.base, 6, 42, -deskThickness - 21, joint)

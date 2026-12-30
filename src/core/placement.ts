@@ -10,8 +10,24 @@ export const emptyLayout = (): Layout => ({ desk: DEFAULT_DESK, monitors: [] })
 
 const TOUCH_MM = 1
 
-export const replaceMonitor = (layout: Layout, next: MonitorState): Layout =>
-  ({ ...layout, monitors: layout.monitors.map((m) => (m.uid === next.uid ? next : m)) })
+function sameMonitor(a: MonitorState, b: MonitorState) {
+  return a === b || (a.uid === b.uid && a.catalogId === b.catalogId && a.mode === b.mode &&
+    a.x === b.x && a.y === b.y && a.z === b.z && a.angle === b.angle && a.tilt === b.tilt &&
+    a.orientation === b.orientation && a.content === b.content && a.arm?.length === b.arm?.length &&
+    a.arm?.clampX === b.arm?.clampX && a.arm?.with === b.arm?.with)
+}
+
+export function sameLayout(a: Layout, b: Layout) {
+  return a === b || (a.desk.width === b.desk.width && a.desk.depth === b.desk.depth &&
+    a.desk.top === b.desk.top && a.monitors.length === b.monitors.length &&
+    a.monitors.every((m, i) => sameMonitor(m, b.monitors[i])))
+}
+
+export function replaceMonitor(layout: Layout, next: MonitorState): Layout {
+  const current = findMonitor(layout, next.uid)
+  if (!current || sameMonitor(current, next)) return layout
+  return { ...layout, monitors: layout.monitors.map((m) => m === current ? next : m) }
+}
 
 export const supportOf = (m: MonitorState): Support => (m.arm ? 'arm' : m.mode)
 
@@ -121,11 +137,14 @@ export const deleteMonitor = (layout: Layout, uid: number): Layout =>
 
 export function setDesk(catalog: Catalog, layout: Layout, change: Partial<Desk>): Layout {
   const desk = clampDesk({ ...layout.desk, ...change })
+  if (desk.width === layout.desk.width && desk.depth === layout.desk.depth && desk.top === layout.desk.top) return layout
   return { ...layout, desk, monitors: layout.monitors.map((m) => (m.arm ? fitArm(specOf(catalog, m), m, desk) : m)) }
 }
 
 export function setContent(layout: Layout, content: string, uid?: number): Layout {
-  return { ...layout, monitors: layout.monitors.map((m) => (uid === undefined || m.uid === uid ? { ...m, content } : m)) }
+  const changes = (m: MonitorState) => (uid === undefined || m.uid === uid) && m.content !== content
+  if (!layout.monitors.some(changes)) return layout
+  return { ...layout, monitors: layout.monitors.map((m) => changes(m) ? { ...m, content } : m) }
 }
 
 /* ---------- Moving ---------- */
