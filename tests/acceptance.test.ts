@@ -80,7 +80,7 @@ describe('acceptance tests', () => {
   it('T5 warns about overlap without blocking moves', () => {
     const l = setAngle(catalog, wrapped(), 2, 30)
     expect(get(l, 2).angle).toBe(30)
-    expect(findOverlaps(catalog, l)).toEqual([{ kind: 'overlap', a: 1, b: 2 }])
+    expect(findOverlaps(catalog, l)).toEqual([{ kind: 'overlap', a: 1, b: 2, hardware: false }])
     expect(findGaps(catalog, l).find((g) => g.b === 2)!.overlapping).toBe(true)
     expect(get(moveMonitor(catalog, l, 1, { x: 50 }), 1).x).toBe(50)
     expect(get(moveMonitor(catalog, l, 2, { x: 500 }), 2).x).toBe(500)

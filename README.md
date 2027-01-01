@@ -42,7 +42,7 @@ Pick monitors, arrange them on a to-scale 3D desk, and share the result. It is a
 
 Each monitor can sit on its stand, on an arm, or on a plain mount with nothing visible holding it. The arm is generic: it isn't modeled on a product, and the app doesn't check whether a real arm would carry the monitor. It clamps to the back edge of the desk, its post is as tall as needed, and it follows the monitor as it moves. The arm's length and clamp position can be changed, and the monitor stops where the arm ends. Two monitors can share one clamp and post with "Share arm with": each keeps its own arm length and height. Taking either one off the arm, or deleting it, leaves the other on a single arm. The math is in `src/core/arm.ts`.
 
-Overlap warnings include mounting plates, the clamp above the desk, posts, links and joints. The check uses boxes for the links and 12-sided approximations for round parts. For two arms sharing a post, it ignores contact among their clamps, posts, collars and lower links. Check clearances on real hardware, especially around the shared joint and under the desk.
+Overlap warnings include mounting plates, the clamp above the desk, posts, links and joints. The check uses boxes for the links and 12-sided approximations for round parts. For two arms sharing a post, it ignores contact among their clamps, posts, collars and lower links. When only plates or arms touch, the gap between the screens is still shown. Check clearances on real hardware, especially around the shared joint and under the desk.
 
 ## Rooms and pictures
 

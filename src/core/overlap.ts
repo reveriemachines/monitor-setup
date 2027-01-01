@@ -99,23 +99,26 @@ function intersects(a: Convex, b: Convex): boolean {
   return true
 }
 
-export interface OverlapWarning { kind: 'overlap'; a: number; b: number }
+/** `hardware` means only plates or arms are involved on at least one side: the bodies and stands are clear of each other. */
+export interface OverlapWarning { kind: 'overlap'; a: number; b: number; hardware: boolean }
 export interface StandWarning { kind: 'stand'; uid: number; side: 'left' | 'right' | 'front' | 'back'; mm: number }
 export type Warning = OverlapWarning | StandWarning
 
 export function findOverlaps(catalog: Catalog, layout: Layout): OverlapWarning[] {
   const parts = layout.monitors.map((m) => {
     const spec = specOf(catalog, m)
-    return [...bodyParts(spec, m), ...standParts(spec, m), ...mountParts(spec, m, layout.desk)]
+    return { own: [...bodyParts(spec, m), ...standParts(spec, m)], mount: mountParts(spec, m, layout.desk) }
   })
-  const boxes = parts.map((list) => boxOf(list.flatMap((p) => [p.min, p.max])))
+  const boxes = parts.map(({ own, mount }) => boxOf([...own, ...mount].flatMap((p) => [p.min, p.max])))
   const out: OverlapWarning[] = []
   for (let i = 0; i < parts.length; i++)
     for (let j = i + 1; j < parts.length; j++) {
       if (!boxesMeet(boxes[i], boxes[j])) continue
       const shared = layout.monitors[i].arm?.with === layout.monitors[j].uid
-      if (parts[i].some((p) => parts[j].some((q) => !(shared && p.pivot && q.pivot) && intersects(p, q))))
-        out.push({ kind: 'overlap', a: layout.monitors[i].uid, b: layout.monitors[j].uid })
+      const meet = (ps: Convex[], qs: Convex[]) => ps.some((p) => qs.some((q) => !(shared && p.pivot && q.pivot) && intersects(p, q)))
+      const a = parts[i], b = parts[j], direct = meet(a.own, b.own)
+      if (direct || meet(a.own, b.mount) || meet(a.mount, b.own) || meet(a.mount, b.mount))
+        out.push({ kind: 'overlap', a: layout.monitors[i].uid, b: layout.monitors[j].uid, hardware: !direct })
     }
   return out
 }
