@@ -19,7 +19,13 @@ const LOWEST = 80, HIGHEST = 800
 const NEAREST = 60
 /** From the back of the body to the joint at the end of the arm: the mounting plate, then a short neck. */
 export const PLATE_MM = 12
+export const PLATE_WIDTH = 110
+export const POST_RADIUS = 17
+export const LINK = { width: 44, height: 26 } as const
+export const CLAMP = { width: 90, height: 10, depth: 100, offset: -5 } as const
 export const NECK_MM = 45
+/** The clamp sits on whole millimeters, so a monitor this close to straight in front of the post counts as centered. */
+const CENTERED = 1
 /** Positions are stored to 0.1 mm, so a reach that is off by less than this still counts. */
 const SLACK = 0.2
 
@@ -87,8 +93,9 @@ export function armPose(spec: MonitorSpec, m: MonitorState, desk: Desk) {
   const y = e.at.y - LINK_STEP, d = Math.max(1, Math.hypot(e.x, e.z))
   const aside = Math.sqrt(Math.max(0, link * link - (d / 2) ** 2)) / d
   const facing = rotate({ x: 0, y: 0, z: 1 }, m)
-  // The arm can fold to either side. The elbow goes to the side that is farther behind the screen.
-  const side = e.z * facing.x - e.x * facing.z > 0 ? -1 : 1
+  // The arm can fold to either side. The elbow goes to the side that is farther behind the screen,
+  // or to the right when the post is straight behind it.
+  const side = e.z * facing.x - e.x * facing.z > CENTERED ? -1 : 1
   const back = rotate({ x: 0, y: 0, z: -(spec.bodyDepthMm + PLATE_MM) }, m)
   return {
     post: { ...p, y },

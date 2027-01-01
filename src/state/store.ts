@@ -89,7 +89,7 @@ export class Store {
   private apply(change: place.Change, extra: Partial<AppState> = {}) {
     if (this.state.viewOnly) return
     if (change.message) extra = { ...extra, message: { text: change.message, key: ++this.messageKey } }
-    if (change.layout !== this.state.layout) {
+    if (!place.sameLayout(change.layout, this.state.layout)) {
       if (!this.gestureStart) this.record(this.state.layout)
       extra = { ...extra, layout: change.layout }
     }
@@ -102,8 +102,9 @@ export class Store {
     const start = this.gestureStart
     if (!start) return
     this.gestureStart = null
-    if (JSON.stringify(start) !== JSON.stringify(this.state.layout)) this.record(start)
-    this.set({ guides: [] })
+    const unchanged = place.sameLayout(start, this.state.layout)
+    if (!unchanged) this.record(start)
+    this.set({ guides: [], layout: unchanged ? start : this.state.layout })
   }
 
   undo() {
@@ -181,9 +182,7 @@ export class Store {
   shareArm(uid: number, other: number | null) { this.apply(place.shareArm(this.catalog, this.state.layout, uid, other)) }
   rotate(uid: number) { this.apply(place.rotateMonitor(this.catalog, this.state.layout, uid)) }
   setDesk(desk: Partial<Desk>) {
-    const now = this.state.layout, layout = place.setDesk(this.catalog, now, desk)
-    const same = (Object.keys(layout.desk) as (keyof Desk)[]).every((k) => layout.desk[k] === now.desk[k])
-    if (!same) this.apply({ layout })
+    this.apply({ layout: place.setDesk(this.catalog, this.state.layout, desk) })
   }
   spec(uid: number) { return specOf(this.catalog, findMonitor(this.state.layout, uid)!) }
 }

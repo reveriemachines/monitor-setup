@@ -593,3 +593,56 @@ test('Seated keeps eye height when looking up with reduced motion', async ({ pag
   expect(camera[1]).toBeCloseTo(450)
   expect(camera[2]).toBeCloseTo(525)
 })
+
+test('a failed export restores the live camera, canvas and editing overlays', async ({ page }) => {
+  await open(page)
+  await run(page, `store.add('${QHD}'); view.setView('Front', false)`)
+  const result = await page.evaluate(async () => {
+    const { view } = (window as any).__app
+    const { renderer, camera } = view
+    const snapshot = () => ({
+      size: [renderer.domElement.width, renderer.domElement.height],
+      ratio: renderer.getPixelRatio(), offset: { ...camera.view },
+      projection: camera.projectionMatrix.toArray(),
+      handle: view.handle.visible, guides: view.guides.group.visible,
+      outline: view.monitors.get(1).outline.visible,
+    })
+    const before = snapshot()
+    const render = renderer.render
+    renderer.render = () => {
+      renderer.render = render
+      throw new Error('Simulated render failure')
+    }
+    let error = ''
+    try { await view.exportImage() } catch (e) { error = String(e) }
+    const after = snapshot()
+    const retry = await view.exportImage()
+    return { before, after, error, type: retry.type }
+  })
+  expect(result.error).toContain('Simulated render failure')
+  expect(result.after).toEqual(result.before)
+  expect(result.type).toBe('image/png')
+})
+
+test('scene teardown releases owned resources once and disconnects the store', async ({ page }) => {
+  await open(page)
+  await run(page, `store.add('${QHD}')`)
+  const result = await page.evaluate(() => {
+    const { store, view } = (window as any).__app
+    const resources = new Set([...view.legs, ...view.handle.children].flatMap(mesh => [mesh.geometry, mesh.material]))
+    resources.add(view.sun.shadow)
+    const counts = Array.from(resources, resource => {
+      const original = resource.dispose.bind(resource)
+      let count = 0
+      resource.dispose = () => { count++; original() }
+      return () => count
+    })
+    const projection = store.toPx
+    view.dispose()
+    store.remove(1)
+    return { counts: counts.map(read => read()), disconnected: projection !== store.toPx,
+      canvasRemoved: !view.renderer.domElement.isConnected, synced: view.drawn === store.get() }
+  })
+  expect(result.counts).toEqual(Array(8).fill(1))
+  expect(result).toMatchObject({ disconnected: true, canvasRemoved: true, synced: false })
+})

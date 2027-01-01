@@ -139,7 +139,8 @@ export function findGaps(catalog: Catalog, layout: Layout, found: OverlapWarning
     return { m, spec, b: bodyBounds(spec, m), v: viewedSize(spec, m.orientation), right: rotate({ x: 1, y: 0, z: 0 }, { angle: m.angle, tilt: 0, orientation: 0 }) }
   })
   type Item = (typeof list)[number]
-  const overlaps = new Set(found.map((o) => `${o.a}-${o.b}`))
+  // Arms and plates can touch while the screens are apart. The gap between the screens is still worth showing then.
+  const overlaps = new Set(found.filter((o) => !o.hardware).map((o) => `${o.a}-${o.b}`))
   const overlapping = (p: Item, q: Item) => overlaps.has(`${p.m.uid}-${q.m.uid}`) || overlaps.has(`${q.m.uid}-${p.m.uid}`)
   const shared = (lo1: number, hi1: number, lo2: number, hi2: number) => Math.min(hi1, hi2) - Math.max(lo1, lo2)
   const gaps: Gap[] = []

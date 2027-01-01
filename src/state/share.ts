@@ -1,5 +1,5 @@
 import { decodeLayout, encodeLayout } from '../core/link'
-import { emptyLayout } from '../core/placement'
+import { emptyLayout, sameLayout } from '../core/placement'
 import type { Layout } from '../core/types'
 import type { Store } from './store'
 
@@ -11,20 +11,36 @@ const WRITE_DELAY = 500
  */
 export class ShareLink {
   private timer = 0
+  private unsubscribe?: () => void
+  private onHash = () => this.open()
+  private onHide = () => this.flush()
   /** The layout the address bar stands for. */
   private layout: Layout
 
   constructor(private store: Store) {
     this.layout = store.get().layout
     if (window.location.hash) this.open()
-    window.addEventListener('hashchange', () => this.open())
-    window.addEventListener('pagehide', () => this.flush())
-    store.subscribe(() => {
+  }
+
+  connect() {
+    if (this.unsubscribe) return
+    window.addEventListener('hashchange', this.onHash)
+    window.addEventListener('pagehide', this.onHide)
+    this.unsubscribe = this.store.subscribe(() => {
       if (!this.timer && this.dirty()) this.timer = window.setTimeout(() => this.flush(), WRITE_DELAY)
     })
   }
 
-  private dirty() { return this.store.get().layout !== this.layout }
+  dispose() {
+    window.removeEventListener('hashchange', this.onHash)
+    window.removeEventListener('pagehide', this.onHide)
+    this.unsubscribe?.()
+    this.unsubscribe = undefined
+    clearTimeout(this.timer)
+    this.timer = 0
+  }
+
+  private dirty() { return !sameLayout(this.store.get().layout, this.layout) }
 
   private open() {
     const hash = window.location.hash

@@ -505,3 +505,46 @@ describe('shared desk arm', () => {
     else expect.unreachable()
   })
 })
+
+describe('mount collisions', () => {
+  const pair = patch(patch(build(QHD, QHD), 1, { mode: 'mount' }), 2, { mode: 'mount', x: 0 })
+  it('detects a plate touching another body only beyond the overlap tolerance', () => {
+    // The first body ends at -185 and its plate ends at -197.
+    expect(findOverlaps(catalog, patch(pair, 2, { z: -196 }))).toEqual([])
+    expect(findOverlaps(catalog, patch(pair, 2, { z: -195 }))).toEqual([{ kind: 'overlap', a: 1, b: 2, hardware: true }])
+  })
+  it('detects an arm crossing a second monitor behind the first', () => {
+    const l = patch(pair, 2, { z: -310 })
+    expect(findOverlaps(catalog, l)).toEqual([])
+    const armed = setMode(catalog, l, 1, 'arm').layout
+    expect(findOverlaps(catalog, armed)).toEqual([{ kind: 'overlap', a: 1, b: 2, hardware: true }])
+    expect(findOverlaps(catalog, moveMonitor(catalog, armed, 2, { y: 900 }))).toEqual([])
+  })
+  it('allows intended contact at a shared post but flags independent clamps in the same place', () => {
+    const armed = setMode(catalog, build(QHD, QHD), 1, 'arm').layout
+    const shared = shareArm(catalog, armed, 1, 2).layout
+    expect(findOverlaps(catalog, shared)).toEqual([])
+    const separate = shared.monitors.map(m => ({ ...m, arm: { length: m.arm!.length, clampX: m.arm!.clampX } }))
+    expect(findOverlaps(catalog, { ...shared, monitors: separate })).toHaveLength(1)
+  })
+  it('folds two default arms the same way, so no identical pair side by side is flagged', () => {
+    for (const id of catalog.keys()) {
+      const l = [1, 2].reduce((at, uid) => setMode(catalog, at, uid, 'arm').layout, build(id, id))
+      const [a, b] = l.monitors.map((m) => { const p = armPose(specOf(catalog, m), m, l.desk); return Math.sign(p.elbow.x - p.post.x) })
+      expect(b, id).toBe(a)
+      expect(findOverlaps(catalog, l), id).toEqual([])
+    }
+  })
+  it('keeps the gap between screens when only their arms touch', () => {
+    let l = [1, 2].reduce((at, uid) => setMode(catalog, at, uid, 'arm').layout, build(QHD, QHD))
+    l = moveMonitor(catalog, l, 2, { x: get(l, 2).x + 20 })
+    l = setArm(catalog, l, 2, { clampX: 250 })
+    expect(findOverlaps(catalog, l)).toEqual([{ kind: 'overlap', a: 1, b: 2, hardware: true }])
+    expect(findGaps(catalog, l)).toMatchObject([{ kind: 'side', overlapping: false }])
+    expect(findGaps(catalog, l)[0].body).toBeCloseTo(20)
+    // Once the bodies meet as well, the gap gives way again.
+    l = patch(l, 2, { x: get(l, 2).x - 40 })
+    expect(findOverlaps(catalog, l)).toMatchObject([{ hardware: false }])
+    expect(findGaps(catalog, l)).toMatchObject([{ overlapping: true }])
+  })
+})

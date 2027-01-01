@@ -27,6 +27,11 @@ export function App({ store, link }: { store: Store; link: ShareLink }) {
   const reveal = useCallback((uids: number[]) => view.current?.reveal(uids), [])
 
   useEffect(() => {
+    link.connect()
+    return () => link.dispose()
+  }, [link])
+
+  useEffect(() => {
     const small = window.matchMedia(SMALL)
     const update = () => store.setViewOnly(small.matches)
     update()
@@ -43,7 +48,11 @@ export function App({ store, link }: { store: Store; link: ShareLink }) {
       return
     }
     if (import.meta.env.MODE !== 'production') Object.assign(window, { __app: { store, view: view.current } })
-    return () => { view.current?.dispose(); view.current = null }
+    return () => {
+      if (import.meta.env.MODE !== 'production') Reflect.deleteProperty(window, '__app')
+      view.current?.dispose()
+      view.current = null
+    }
   }, [store])
 
   // After using a button, slider or menu with the mouse, focus goes back to the scene so movement keys work right away.
